@@ -175,6 +175,8 @@ main > header { flex-wrap: wrap; padding: 12px 18px; }
 .message .acts { margin-left: auto; display: flex; align-items: center; opacity: 0; transition: opacity .12s; }
 .message:is(:hover, :focus-within) .acts, .acts:has([aria-pressed="true"]) { opacity: 1; }
 @media (hover: none) { .message .acts, #side li .icon { opacity: 1; } }
+/* Hidden until the pointer comes, so they take no row of their own. */
+@media (hover: hover) { .message { position: relative; } .message .acts:not(:has([aria-pressed="true"])) { position: absolute; top: 12px; right: 14px; border-radius: 99px; background: var(--solid); } }
 .pick { padding: 1px 10px; font-size: 12px; }
 .pick[aria-pressed="true"] { background: var(--button); border-color: transparent; color: #fff; }
 .body { font-size: 15px; line-height: 1.62; overflow-wrap: anywhere; color: var(--strong); }
@@ -233,7 +235,7 @@ main > header { flex-wrap: wrap; padding: 12px 18px; }
 #zoom { position: absolute; right: 14px; bottom: 14px; background: var(--solid); border: 1px solid var(--line); }
 
 /* The panels */
-.prefix { padding: 9px 13px; border-radius: 12px; background: var(--well); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--strong); max-height: 130px; overflow-y: auto; }
+.prefix { padding: 9px 13px; border-radius: 12px; background: var(--well); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--strong); max-height: calc(6lh + 18px); overflow-y: auto; }
 .where form { flex-wrap: nowrap; } .where form button { flex: none; }
 #here section, #numbers section { min-width: 0; }
 .next { display: grid; grid-template-columns: minmax(0, 104px) 1fr 52px 58px; gap: 9px; width: calc(100% + 16px); margin: -4px -8px; padding: 4px 8px; border: 0; border-radius: 9px; background: none; text-align: left; font-size: 12.5px; }
