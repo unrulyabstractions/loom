@@ -57,7 +57,7 @@ class Embedder:
     def _ask(self, texts: list[str]) -> np.ndarray:
         # A token is at least one byte, so this is more than the texts can cost.
         most = sum(len(text.encode()) for text in texts) * USD_PER_TOKEN
-        self.ledger.hold(most)
+        request = self.ledger.hold(MODEL, most)
         cost = 0.0
         try:
             answer = self._request(texts)
@@ -66,12 +66,12 @@ class Embedder:
             cost = most
             raise
         finally:
-            self.ledger.settle(most, MODEL, cost)
+            self.ledger.settle(request, MODEL, cost)
         rows = sorted(answer["data"], key=lambda row: row["index"])
         return np.array([row["embedding"] for row in rows], dtype=np.float32)
 
     def _request(self, texts: list[str]) -> dict:
-        key = os.environ.get("OPENAI_API_KEY")
+        key = os.environ.get("OPENAI_API_KEY", "").strip()
         if not key:
             raise EmbeddingError("OPENAI_API_KEY is not set. Set it, and start the app again")
         try:
@@ -79,9 +79,9 @@ class Embedder:
                 URL, headers={"Authorization": f"Bearer {key}"}, json={"model": MODEL, "input": texts}
             )
         except httpx.ConnectError as error:
-            raise EmbeddingError(f"OpenAI cannot be reached: {error}") from error
+            raise EmbeddingError("OpenAI cannot be reached") from error
         except httpx.TransportError as error:
-            raise LostAnswerError(f"The connection to OpenAI broke: {error}") from error
+            raise LostAnswerError("The connection to OpenAI broke") from error
         if response.is_error:
             raise EmbeddingError(f"OpenAI refused: {_complaint(response)}")
         return response.json()

@@ -84,12 +84,51 @@ def test_an_answer_that_never_comes_counts_at_its_full_price(tmp_path):
 
 def test_requests_side_by_side_share_the_limit(tmp_path):
     ledger = Ledger(tmp_path / "costs.jsonl", 1.0)
-    ledger.hold(0.6)
+    first = ledger.hold("m", 0.6)
     with pytest.raises(LimitError):
-        ledger.hold(0.6)
-    ledger.settle(0.6, "m", 0.1)
-    ledger.hold(0.6)
+        ledger.hold("m", 0.6)
+    ledger.settle(first, "m", 0.1)
     assert ledger.spent_usd == 0.1
+    ledger.hold("m", 0.6)
+
+
+def test_a_request_that_was_cut_off_counts_at_its_most(tmp_path):
+    Ledger(tmp_path / "costs.jsonl", 1.0).hold("m", 0.6)
+    assert Ledger(tmp_path / "costs.jsonl", 1.0).spent_usd == 0.6
+
+
+def test_costs_from_before_requests_had_names_still_count(tmp_path):
+    (tmp_path / "costs.jsonl").write_text('{"model": "m", "usd": 0.1}\n{"model": "m", "usd": 0.2}\n')
+    assert Ledger(tmp_path / "costs.jsonl", 1.0).spent_usd == pytest.approx(0.3)
+
+
+def test_a_try_lost_before_a_refusal_counts(tmp_path):
+    lost = iter([True, False])
+
+    def answer(request):
+        if next(lost):
+            raise httpx2.ReadTimeout("too long")
+        return httpx2.Response(529, json={"error": {"message": "busy"}})
+
+    judge, _ = judge_with(tmp_path, answer, retries=1)
+    with pytest.raises(JudgeError, match="refused"):
+        list(judge.ask(["his"], ["a man?"]))
+    assert judge.ledger.spent_usd > 0.002
+
+
+def test_a_text_past_the_low_price_is_not_sent(tmp_path):
+    judge, requests = judge_with(tmp_path, says_yes_to_his)
+    with pytest.raises(JudgeError, match="too long"):
+        list(judge.ask(["his " * 30_000], ["a man?"]))
+    assert requests == []
+
+
+def test_a_closed_judge_sends_nothing(tmp_path):
+    judge, requests = judge_with(tmp_path, says_yes_to_his)
+    judge.close()
+    with pytest.raises(JudgeError, match="closing"):
+        list(judge.ask(["his"], ["a man?"]))
+    assert requests == []
 
 
 @pytest.mark.parametrize(("error", "is_billed"), [(httpx2.ConnectError, False), (httpx2.ReadError, True)])

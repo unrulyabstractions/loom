@@ -50,6 +50,7 @@ export function set(changes) {
 export const modelOf = (signed) => state.models.find((model) => model.key === signed.split("@")[0]);
 export const currentModel = () => modelOf(state.model);
 export const bits = (model = currentModel()) => (state.exact ? model.precisions[0] : model.precisions.at(-1));
+export const bitsOf = (signed) => Number(signed.split("@")[1]);
 export const defaultSystem = () => currentModel()?.system ?? "";
 
 // Loading a model ahead of time does not count: anything else may cut in.

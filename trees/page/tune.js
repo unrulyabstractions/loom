@@ -5,7 +5,7 @@ import { staysIn } from "./chat.js";
 import { $, el, icon, patch, PRIVATE } from "./dom.js";
 import { savePrompt } from "./library.js";
 import { act, pills, toggle, togglePanel } from "./panel.js";
-import { currentModel, defaultSystem, modelName, modelOf, set, signature, state } from "./state.js";
+import { bitsOf, currentModel, defaultSystem, modelName, modelOf, set, signature, state } from "./state.js";
 import { systemCount } from "./template.js";
 import { placeIn } from "./tree.js";
 import { preload } from "./write.js";
@@ -50,7 +50,7 @@ export function useModel({ model: signed, plain, system }) {
   const model = modelOf(signed);
   if (!model) return;
   const before = signature();
-  set({ model: model.key, exact: Number(signed.split("@")[1]) === model.precisions[0], plain, ...(plain ? {} : { system: system === model.system ? null : system }) });
+  set({ model: model.key, exact: bitsOf(signed) === model.precisions[0], plain, ...(plain ? {} : { system: system === model.system ? null : system }) });
   if (signature() !== before && model.ready) preload();
 }
 
@@ -78,7 +78,7 @@ export function drawNotice() {
   if (state.problem) parts.push(el("span", { class: "problem" }, state.problem), act("close", "Close", () => set({ problem: null })));
   else if (model && !model.ready && model.downloading) parts.push(el("span", {}, `${modelName(model.key)}, ${gigabytes(model.got)} of ${gigabytes(model.size)} GB`), el("progress", { max: String(model.size), value: String(model.got) }), el("button", { class: "quiet", onclick: () => download(model, "download/stop") }, "Pause"));
   else if (model && !model.ready) parts.push(el("span", {}, model.problem ? `The download stopped: ${model.problem}` : `${modelName(model.key)} is not on this Mac`), el("button", { class: "main", onclick: () => download(model, "download") }, icon("download"), `${gigabytes(model.size)} GB`));
-  else if (state.run?.phase) parts.push(el("span", { class: "working" }, state.run.isLoadOnly || state.run.phase === "Loading" ? `Loading ${modelName(state.model)}` : state.run.phase));
+  else if (state.run?.phase) parts.push(el("span", { class: "working" }, state.run.isLoadOnly || state.run.phase === "Loading" ? `Loading ${modelName(state.run.by)}` : state.run.phase));
   box.hidden = !parts.length;
   patch(box, parts);
 }

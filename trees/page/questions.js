@@ -17,7 +17,7 @@ const SETS = [
 ];
 
 export function drawQuestions() {
-  const groups = groupsOf().map((group) => group.map((axis) => questionsOf()[axis]));
+  const groups = asGroups();
   const place = placeToMeasure();
   const core = place && coreOf(look(state.chat, state.readings, place).samples);
   let axis = -1;
@@ -64,9 +64,7 @@ function add(groups, input) {
   const text = input.value.trim();
   if (!text) return;
   input.value = "";
-  if (groups.length) groups.at(-1).push(text);
-  else groups.push([text]);
-  save(groups);
+  save([...groups, [text]]);
 }
 
 // Part a group at a question, or join it with the one before.
@@ -78,19 +76,24 @@ function join(groups, number, index) {
 
 // Every set is a switch. Several can be on together.
 function setsBar() {
-  const now = partsOf(questionsText());
+  const asked = questionsOf();
   return el("div", { class: "sets", role: "group", "aria-label": "Sets of questions" }, [...SETS, ...savedQuestions()].map(({ id, name, text }) => {
-    const own = partsOf(text);
-    const isOn = own.every((part) => now.includes(part));
-    return el("button", { "data-id": `set-${id ?? name}`, "aria-pressed": isOn, "data-tip": text, onclick: () => (isOn ? setQuestions(now.filter((part) => !own.includes(part)).join("\n\n")) : putIn(name, own, now)) }, name);
+    const own = partsOf(text).map((part) => part.split("\n"));
+    const isOn = own.flat().every((question) => asked.includes(question));
+    return el("button", { "data-id": `set-${id ?? name}`, "aria-pressed": isOn, "data-tip": text, onclick: () => (isOn ? takeOut(own.flat()) : putIn(name, own)) }, name);
   }));
 }
 
-function putIn(name, own, now) {
-  const all = [...now, ...own.filter((part) => !now.includes(part))];
-  if (all.join("\n").split("\n").length <= MOST) return setQuestions(all.join("\n\n"));
-  setQuestions(own.join("\n\n"));
-  toast(`“${name}” took the place of the others`, () => setQuestions(now.join("\n\n")));
+const asGroups = () => groupsOf().map((group) => group.map((axis) => questionsOf()[axis]));
+
+const takeOut = (questions) => save(asGroups().map((group) => group.filter((question) => !questions.includes(question))));
+
+function putIn(name, own) {
+  const before = questionsText();
+  const all = [...asGroups(), ...own.map((group) => group.filter((question) => !questionsOf().includes(question)))];
+  if (all.flat().length <= MOST) return save(all);
+  save(own);
+  toast(`“${name}” took the place of the others`, () => setQuestions(before));
 }
 
 const dollars = (usd) => `$${usd.toFixed(usd < 0.01 ? 4 : 2)}`;

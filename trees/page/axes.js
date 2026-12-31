@@ -17,9 +17,11 @@ export const axisInk = (axis) => `var(--axis-ink-${(axis % COLOURS) + 1})`; // d
 // other, such as "a man?" and "a woman?", so that their scores can be read as shares.
 export function setQuestions(text) {
   const groups = partsOf(text).map((block) => block.split("\n").map((line) => line.trim()).filter(Boolean));
+  const seen = new Set();
   let room = COLOURS;
-  const kept = groups.map((group) => { const own = group.slice(0, room); room -= own.length; return own; }).filter((group) => group.length);
+  const kept = groups.map((group) => { const own = group.filter((line) => !seen.has(line) && seen.add(line)).slice(0, room); room -= own.length; return own; }).filter((group) => group.length);
   Object.assign(state.chat, { questions: kept.flat(), groups: kept.map((group) => group.length) });
+  localStorage.setItem("questions", JSON.stringify({ questions: state.chat.questions, groups: state.chat.groups }));
   save();
 }
 

@@ -32,6 +32,8 @@ REFUSALS = {
     404: "No provider on OpenRouter offers this judge at its price now",
 }
 
+FREE = {400, 429, 502, 503, *REFUSALS}  # no provider took the request
+
 
 @dataclass(frozen=True)
 class Reply:
@@ -84,7 +86,7 @@ class OpenRouterJudge(PaidJudge):
         }
         one_try = self._most(json.dumps(body))
         most = one_try * (1 + RETRIES)
-        self.ledger.hold(most)
+        request = self.ledger.hold(self.model, most)
         cost = 0.0
         try:
             for tries_left in range(RETRIES, -1, -1):
@@ -101,33 +103,39 @@ class OpenRouterJudge(PaidJudge):
                     time.sleep(PAUSE_S * (1 + RETRIES - tries_left))
             raise AssertionError("the last try returns or raises")
         finally:
-            self.ledger.settle(most, self.model, cost)
+            self.ledger.settle(request, self.model, cost)
 
     def _send(self, body: dict, most: float) -> Reply:
         """One request. One whose cost is not known counts at the most it can cost."""
-        key = os.environ.get("OPENROUTER_API_KEY")
+        key = os.environ.get("OPENROUTER_API_KEY", "").strip()
         if not key:
             raise JudgeError("OPENROUTER_API_KEY is not set. Set it, and start the app again")
         try:
             response = self._http.post(URL, headers={"Authorization": f"Bearer {key}"}, json=body)
-            answer = response.json()
+            return _read(response, most)
         except httpx.ConnectError:
             return Reply(0.0, problem="OpenRouter cannot be reached", may_pass=True)
-        except (httpx.TransportError, ValueError):
+        except httpx.TransportError:
             return Reply(most, problem="The connection to OpenRouter broke", may_pass=True)
-        choice = (answer.get("choices") or [{}])[0]
-        usd = (answer.get("usage") or {}).get("cost")
-        # An error can come inside an answer with status 200.
-        error = answer.get("error") or choice.get("error")
-        if response.is_error or error:
-            code = response.status_code if response.is_error else (error or {}).get("code")
-            said = error.get("message") if isinstance(error, dict) else None
-            problem = REFUSALS.get(code) or f"OpenRouter refused: {said or f'status {code}'}"
-            may_pass = code not in REFUSALS and (
-                not isinstance(code, int) or code in (408, 429) or code >= 500
-            )
-            return Reply(usd or 0.0, problem=problem, may_pass=may_pass)
-        return Reply(most if usd is None else usd, answer=(choice.get("message") or {}).get("content") or "")
+        except (ValueError, AttributeError, TypeError, KeyError, IndexError):
+            return Reply(most, problem="OpenRouter gave an answer that cannot be read", may_pass=True)
+
+
+def _read(response: httpx.Response, most: float) -> Reply:
+    """What came back. An error can come inside an answer with status 200."""
+    answer = response.json()
+    choice = {} if response.is_error else (answer.get("choices") or [{}])[0]
+    error = answer.get("error") or choice.get("error")
+    usd = (answer.get("usage") or {}).get("cost")
+    if not (response.is_error or error):
+        return Reply(most if usd is None else usd, answer=choice["message"]["content"] or "")
+    code = response.status_code if response.is_error else error.get("code")
+    if usd is None:
+        usd = 0.0 if code in FREE else most
+    said = error.get("message") if isinstance(error, dict) else None
+    problem = REFUSALS.get(code) or f"OpenRouter refused: {said or f'status {code}'}"
+    may_pass = code not in REFUSALS and (not isinstance(code, int) or code in (408, 429) or code >= 500)
+    return Reply(usd, problem=problem, may_pass=may_pass)
 
 
 def read_judges(folder: Path, transport: httpx.BaseTransport | None = None) -> dict[str, OpenRouterJudge]:

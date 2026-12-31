@@ -93,6 +93,26 @@ def test_an_error_inside_an_answer_is_an_error(tmp_path):
         list(judge.ask(["his"], ["a man?"]))
 
 
+ERROR = {"error": {"message": "late"}}
+
+
+@pytest.mark.parametrize(
+    ("answer", "is_counted"),
+    [
+        (httpx.Response(504, json=ERROR), True),
+        (httpx.Response(200, json={"choices": [{"error": {"code": 500}}]}), True),
+        (httpx.Response(200, json=["?"]), True),
+        (httpx.Response(200, json={"choices": "?"}), True),
+        (httpx.Response(503, json=ERROR), False),
+    ],
+)
+def test_a_failure_that_may_have_been_billed_counts(tmp_path, answer, is_counted):
+    judge, _ = judge_with(tmp_path, answer)
+    with pytest.raises(JudgeError):
+        list(judge.ask(["his"], ["a man?"]))
+    assert (judge.ledger.spent_usd > 0) == is_counted
+
+
 def test_an_answer_that_never_comes_counts_at_its_full_price(tmp_path):
     judge, requests = judge_with(tmp_path, broken)
     with pytest.raises(JudgeError):

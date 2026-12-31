@@ -42,5 +42,7 @@ def main() -> None:
     except KeyboardInterrupt:
         print()
     finally:
+        for judge in app.judges.values():
+            judge.close()
         app.downloads.stop_all()
         server.server_close()

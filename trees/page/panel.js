@@ -75,6 +75,8 @@ function drag(down, held) {
 // The room at each edge of the window that something covers.
 export function insets() {
   const room = { left: EDGE.side + 16, right: EDGE.side + 16, top: EDGE.top, bottom: EDGE.foot };
+  const models = $("#stages");
+  if (!models.hidden) room.top = models.getBoundingClientRect().bottom + EDGE.top;
   for (const [name, { node, x, y }] of open) {
     if (x || y) continue;
     const { side } = known.get(name);

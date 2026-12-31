@@ -66,3 +66,10 @@ def test_places_keep_the_distances_of_points_on_a_plane():
     assert np.allclose(apart(places), apart(points), atol=1e-4)
     assert sum(found["shares"]) == pytest.approx(1, abs=1e-6)
     assert found["nearest"][0][0] == 1
+
+
+def test_the_key_never_reaches_an_error_message(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "secret\nkey")
+    with pytest.raises(embeddings.EmbeddingError) as error:
+        embeddings.Embedder(tmp_path).embed(["a"])
+    assert "secret" not in str(error.value)

@@ -14,6 +14,7 @@ LIMIT_USD = 1.0
 LONGEST_ANSWER = 4096
 AT_ONCE = 8
 RETRIES = 2
+LONGEST_TEXT = 90_000  # bytes. Claude asks five times the price above 100,000 tokens
 
 INSTRUCTIONS = """\
 You answer yes-or-no questions about a text. Judge only what the text says. Evidence is its own words, such \
@@ -39,18 +40,30 @@ class PaidJudge(ABC):
 
     def __init__(self, ledger: Ledger) -> None:
         self.ledger = ledger
+        self._is_closed = False
+
+    def close(self) -> None:
+        """Send nothing more."""
+        self._is_closed = True
 
     def ask(self, texts: list[str], questions: list[str]) -> Iterator[dict]:
         """The scores of each text, 1 for yes and 0 for no, as they come."""
         listed = "\n".join(f"q{number}: {question}" for number, question in enumerate(questions, 1))
         asked = [f"<text>\n{text}\n</text>\n\n{listed}" for text in texts]
+        if any(len(one.encode()) > LONGEST_TEXT for one in asked):
+            raise JudgeError("A reply is too long to judge")
         pool = ThreadPoolExecutor(AT_ONCE)
         try:
-            for number, scores in enumerate(pool.map(lambda one: self._scores(one, len(questions)), asked)):
+            for number, scores in enumerate(pool.map(lambda one: self._ask(one, len(questions)), asked)):
                 yield {"type": "scores", "text": number, "scores": scores}
             yield {"type": "done", "spent": self.ledger.spent_usd}
         finally:
             pool.shutdown(cancel_futures=True)
+
+    def _ask(self, asked: str, count: int) -> list[int]:
+        if self._is_closed:
+            raise JudgeError("The app is closing")
+        return self._scores(asked, count)
 
     @abstractmethod
     def _scores(self, asked: str, count: int) -> list[int]:

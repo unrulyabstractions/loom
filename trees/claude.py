@@ -38,7 +38,7 @@ class ClaudeJudge(PaidJudge):
         schema = schema_of(count)
         one_try = self._most(INSTRUCTIONS + asked + json.dumps(schema))
         most = one_try * (1 + RETRIES)
-        self.ledger.hold(most)
+        request = self.ledger.hold(MODEL, most)
         cost = 0.0
         try:
             response = self._connect().messages.with_raw_response.create(
@@ -58,6 +58,8 @@ class ClaudeJudge(PaidJudge):
         except anthropic.AuthenticationError as error:
             raise JudgeError("Anthropic refused the key. Check ANTHROPIC_API_KEY") from error
         except anthropic.APIStatusError as error:
+            # A refusal is free, but the tries before it may have been billed.
+            cost = int(error.request.headers.get("x-stainless-retry-count", 0)) * one_try
             raise JudgeError(f"Anthropic refused: {error.message}") from error
         except anthropic.APITimeoutError as error:
             cost = most
@@ -67,7 +69,7 @@ class ClaudeJudge(PaidJudge):
             cost = 0.0 if isinstance(error.__cause__, httpx2.ConnectError) else most
             raise JudgeError("Anthropic cannot be reached") from error
         finally:
-            self.ledger.settle(most, MODEL, cost)
+            self.ledger.settle(request, MODEL, cost)
         if answer.stop_reason != "end_turn":
             raise JudgeError(f"Claude did not answer about one text: {answer.stop_reason}")
         return read_scores(next(block.text for block in answer.content if block.type == "text"), count)
