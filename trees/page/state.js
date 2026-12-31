@@ -23,7 +23,6 @@ export const state = {
   spot: null, // the chosen place in the tree
   reference: null, // the place that orientations are taken from
   shown: null, // the measure that stands at every branching point
-  hidden: new Set(), // models left out of the tree
   picked: new Set(), // messages for the map and for comparing: "chat/message"
   run: null, // what is being written now
 };
@@ -52,8 +51,6 @@ export const modelOf = (signed) => state.models.find((model) => model.key === si
 export const currentModel = () => modelOf(state.model);
 export const bits = (model = currentModel()) => (state.exact ? model.precisions[0] : model.precisions.at(-1));
 export const defaultSystem = () => currentModel()?.system ?? "";
-export const alphabetOf = (signed) => modelOf(signed)?.alphabet ?? signed;
-export const keep = (message) => !state.hidden.has(message.model);
 
 // Loading a model ahead of time does not count: anything else may cut in.
 export const isBusy = () => Boolean(state.run && !state.run.isLoadOnly);

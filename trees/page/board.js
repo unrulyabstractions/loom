@@ -2,18 +2,19 @@
 
 import { axisColour, axisInk, coreOf, questionsOf, scoresOf } from "./axes.js";
 import { dominant, forking, orientation } from "./behavior.js";
-import { formOf, hasSameForm, removeMessage, save } from "./chat.js";
+import { formOf, removeMessage, save, staysIn } from "./chat.js";
 import { $, el, icon, PRIVATE, shape } from "./dom.js";
 import { savePrompt } from "./library.js";
 import { likenessOf } from "./likeness.js";
 import { candidateName, isPlainText, percent } from "./numbers.js";
 import { insets, isOpen, onRoom, togglePanel } from "./panel.js";
-import { alphabetOf, changed, defaultSystem, isBusy, isEmpty, keep, pickId, set, signature, state } from "./state.js";
+import { changed, defaultSystem, isBusy, isEmpty, modelName, pickId, set, state } from "./state.js";
 import { toast } from "./toast.js";
 import { promptWords, systemWords } from "./template.js";
 import { spans } from "./tokens.js";
 import { look, pointOf, points, sameSpot, samplesAt, textOf } from "./tree.js";
 import { placeOf, seat, typing } from "./typing.js";
+import { useModel } from "./tune.js";
 import { grow } from "./write.js";
 
 const GAP = { x: 74, perEnd: 8, mostX: 230, y: 20, trees: 110 }; // a wide fan needs a longer way to spread
@@ -91,8 +92,10 @@ export function drawBoard() {
   document.body.classList.toggle("empty", isEmpty());
   document.body.style.setProperty("--room", `${isTight() || state.plain ? room() : room() - items.get("blank-system")?.width - GAP.x || room()}px`);
 
-  all = points(state.chat, state.readings, alphabetOf, keep, state.spot);
+  all = points(state.chat, state.readings, state.spot);
   chosen = pointOf(all, state.spot) ?? null;
+  // A tree that just began is brought into view, wherever someone was before.
+  if (chosen && !items.has(rootOf(chosen).id)) isMoved = false;
   const ghosts = chosen && !isBusy() ? ghostsAt(chosen) : [];
   const blanks = isEmpty() || (blank && !chosen && !isBusy()) ? [BLANK] : [];
   const roots = all.filter((point) => !point.above);
@@ -125,13 +128,12 @@ export function drawBoard() {
   wake();
 }
 
-// The tokens that the chosen model held likely after a point and that no reply took. The numbers of another model or
-// under another system prompt would not hold for the next reply.
+// The tokens that the model held likely after a point and that no reply took. Where the next replies would start
+// another tree, these numbers would not hold for them.
 function ghostsAt(point) {
-  if (!point.spot.depth && !hasSameForm(state.chat, point.spot.prompt)) return [];
-  const { branches } = look(state.chat, state.readings, point.spot, alphabetOf, keep);
-  const replies = branches.flatMap((branch) => branch.replies);
-  const reply = replies.find((one) => one.model === signature());
+  if (!staysIn(state.chat, point.spot)) return [];
+  const { branches } = look(state.chat, state.readings, point.spot);
+  const reply = branches[0]?.replies[0];
   const token = reply && state.readings.get(reply.key).tokens[point.spot.depth];
   const drawn = new Set(branches.map((branch) => branch.token.id));
   return (token?.top ?? []).filter(([id, , , logprob]) => !drawn.has(id) && Math.exp(logprob) >= GHOSTS.least).slice(0, GHOSTS.most)
@@ -173,20 +175,20 @@ function dress(point, from) {
 // Whatever changes the look of a point is in here. The rest of the board is left alone.
 function stampOf(point) {
   if (point.kind === "blank") return "blank";
-  if (point.kind === "system") return `${state.colour} ${systemWords(point.message, point.message ? null : "").map((part) => part.textContent ?? part).join("|")}`;
+  if (point.kind === "system") return `${point.message && nameOf(point.message)} ${state.colour} ${systemWords(point.message, point.message ? null : "").map((part) => part.textContent ?? part).join("|")}`;
   if (point.kind === "ghost") return `ghost ${point.chance} ${isBusy()}`;
   const samples = samplesAt(point);
   return JSON.stringify([
     point === chosen, point.tokens.length, point.tokens.at(-1)?.id, point.through.length, point.below.length, samples.length,
     state.colour, state.special, state.unit, isBusy(), point.message ? promptWords(point.message).map((part) => part.textContent) : null, point.ends.map((reply) => reply.reason),
-    coreOf(samples), referenceCore(), questionsOf(), shownAt(point, samples), models().length,
+    coreOf(samples), referenceCore(), questionsOf(), shownAt(point, samples), point.kind === "prompt" && nameOf(point.message),
     point.through.some((reply) => state.run?.keys.has(reply.key)), isOpen("map") || isOpen("measures"), pickable(point).map((key) => state.picked.has(pickId(key))), point.above === chosen, point.chance,
   ]);
 }
 
 function lookOf(point) {
   if (point.kind === "blank") return { classes: ["blank"], parts: [], outside: [] };
-  if (point.kind === "system") return { classes: ["prompt", "system"], parts: [el("div", { class: `words ${state.colour}` }, systemWords(point.message, point.message ? null : systemBox))], outside: [] };
+  if (point.kind === "system") return { classes: ["prompt", "system"], parts: [el("div", { class: `words ${state.colour}` }, systemWords(point.message, point.message ? null : systemBox))], outside: point.message ? [nameTag(point.message)] : [] };
   if (point.kind === "ghost") {
     const button = el("button", { disabled: isBusy() || !point.isText, "data-tip": point.isText ? "Grow from this token" : "This token is not text, so nothing can grow from it" }, point.isText ? point.text.replaceAll("\n", "↵").trim() || "␣" : el("span", { class: "t marker" }, point.name));
     return { classes: ["ghost"], parts: [button], outside: [el("span", { class: "chance" }, percent(point.chance))] };
@@ -202,6 +204,7 @@ function lookOf(point) {
   const outside = [
     point.above && point.chance !== null ? el("span", { class: "chance", "data-tip": `Probability of the first token. ${point.through.length} of ${point.above.through.length} replies go here` }, percent(point.chance), point.through.length > 1 ? el("b", {}, ` ×${point.through.length}`) : null) : null,
     isChosen && !isBusy() ? toolsOf(point) : null,
+    isPrompt && !point.above && formOf(state.chat, point.message.key).plain ? nameTag(point.message) : null,
     pickOf(point),
   ];
   const value = shownAt(point, samples);
@@ -246,7 +249,7 @@ function barsOf(core, samples) {
 function referenceCore() {
   if (!state.reference || !state.chat.messages[state.reference.prompt]) return null;
   if (state.reference.reply && !state.readings.has(state.reference.reply)) return null;
-  return coreOf(look(state.chat, state.readings, state.reference, alphabetOf, keep).samples);
+  return coreOf(look(state.chat, state.readings, state.reference).samples);
 }
 
 // The measure that was put on the board, at every place where replies part.
@@ -256,7 +259,14 @@ function shownAt(point, samples) {
   return found === null || found === undefined ? null : found.toFixed(2);
 }
 
-const models = () => [...new Set(Object.values(state.chat.messages).map((message) => message.model).filter(Boolean))];
+const nameOf = (root) => modelName(formOf(state.chat, root.key).model);
+
+// Every tree has the name of its model above it. A click takes that model, and the settings of the tree with it.
+const nameTag = (root) => el("button", { class: "name-tag", "data-tip": "Go on with this model", onclick: (event) => {
+  event.stopPropagation();
+  useModel(formOf(state.chat, root.key));
+  choose({ prompt: root.key, reply: null, depth: 0 });
+} }, nameOf(root));
 
 const pickable = (point) => (point.kind === "prompt" ? [point.message.key] : point.kind === "text" && !point.below.length ? point.ends.concat(point.ends.length ? [] : point.through).map((reply) => reply.key) : []);
 
@@ -315,7 +325,7 @@ function place(point, x, top, kids) {
   const item = items.get(point.id);
   const below = kids(point);
   item.to.x = x;
-  const nextX = x + item.width + Math.min(GAP.mostX, GAP.x + GAP.perEnd * ends(point, kids));
+  const nextX = x + item.width + (point.kind === "system" ? GAP.x : Math.min(GAP.mostX, GAP.x + GAP.perEnd * ends(point, kids)));
   let height = 0;
   for (const next of below) height += place(next, nextX, top + height, kids) + (next.kind === "ghost" ? GAP.y / 3 : GAP.y);
   height -= below.length ? GAP.y : 0;
@@ -366,6 +376,17 @@ function tintOf(point) {
   let tint = 0;
   for (let one = point; one.above; one = one.above) if (one.above.below.length > 1) [way, tint] = [one, one.above.below.indexOf(one)];
   return way.above?.below.length > 1 ? `var(--tint-${(tint % TINTS) + 1})` : "";
+}
+
+const rootOf = (point) => { let one = point; while (one.above) one = one.above; return one; };
+
+// Where a new tree goes that starts like another one: right below that one.
+export function placeUnder(prompt) {
+  const own = all.find((point) => point.id === prompt);
+  if (!own) return undefined;
+  const root = rootOf(own);
+  const tree = all.filter((point) => rootOf(point) === root).map((point) => items.get(point.id));
+  return { x: items.get(root.id).to.x, y: Math.max(...tree.map((item) => item.to.y + item.height)) + GAP.trees };
 }
 
 function isAbove(point, other) {

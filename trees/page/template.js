@@ -4,7 +4,7 @@
 import { post } from "./api.js";
 import { formOf } from "./chat.js";
 import { el } from "./dom.js";
-import { changed, currentModel, defaultSystem, state } from "./state.js";
+import { changed, defaultSystem, modelOf, signature, state } from "./state.js";
 import { spans } from "./tokens.js";
 import { leadKey, systemKey } from "./tree.js";
 
@@ -12,20 +12,22 @@ const ASK_AFTER_MS = 150; // someone may be typing
 const [SYSTEM, PROMPT, LEAD] = [-1, 0, 1]; // whose each token is, in a conversation of one prompt
 const known = new Map(); // a format and system prompt -> its tokens by whose they are
 let wanted = null;
-let last = new Map();
+let last = { family: null, tokens: new Map() };
 
 // The tokens around any first prompt, or the last ones known while the server has not answered yet.
-function templateOf({ plain, system }) {
-  const model = currentModel();
-  if (!model?.ready) return last;
+function templateOf({ model: signed, plain, system }) {
+  const model = modelOf(signed);
+  const before = model?.family === last.family ? last.tokens : new Map();
+  if (!model?.ready) return before;
   const body = { model: model.key, plain, system: plain ? null : system, messages: [{ role: "user", content: "x" }] };
   const key = JSON.stringify([model.family, body.plain, body.system]);
   if (!known.has(key)) {
     if (!wanted) setTimeout(ask, ASK_AFTER_MS);
     wanted = { key, body };
-    return last;
+    return before;
   }
-  return (last = known.get(key));
+  last = { family: model.family, tokens: known.get(key) };
+  return last.tokens;
 }
 
 async function ask() {
@@ -36,7 +38,7 @@ async function ask() {
   changed();
 }
 
-const nextForm = () => ({ plain: state.plain, system: state.system ?? defaultSystem() });
+const nextForm = () => ({ model: signature(), plain: state.plain, system: state.system ?? defaultSystem() });
 
 // How many tokens the next system prompt has.
 export const systemCount = () => templateOf(nextForm()).get(SYSTEM)?.filter((token) => !token.marker).length ?? 0;

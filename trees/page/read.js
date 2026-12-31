@@ -3,15 +3,15 @@
 import { axisColour, questionsOf, scoresOf } from "./axes.js";
 import { dominant } from "./behavior.js";
 import { bringIn, choose } from "./board.js";
-import { formOf, removeMessage, spotOf } from "./chat.js";
+import { formOf, removeMessage, spotOf, staysIn } from "./chat.js";
 import { el, icon, shape } from "./dom.js";
 import { counted, csv, DARKEST, decimal, name, perplexity, totals, UNITS } from "./numbers.js";
 import { act, note, pills, toggle } from "./panel.js";
-import { alphabetOf, changed, isBusy, keep, modelName, pickId, set, signature, state } from "./state.js";
+import { changed, isBusy, modelName, pickId, set, state } from "./state.js";
 import { toast } from "./toast.js";
 import { showTip, spans, tipOf } from "./tokens.js";
 import { promptWords, systemWords } from "./template.js";
-import { look, placeIn, textOf } from "./tree.js";
+import { atPrompt, look, placeIn, textOf } from "./tree.js";
 import { grow, measure } from "./write.js";
 
 const COLOURS = { text: "Text", tokens: "Tokens", surprisal: "Surprise", entropy: "Entropy" };
@@ -22,7 +22,7 @@ export function drawRead() {
   const place = placeIn(state.chat, state.spot);
   const colours = pills(COLOURS, state.colour, (colour) => set({ colour }), "Colour");
   if (!place) return { body: [colours, note("Type on the board, and read here.")] };
-  const { before, through } = look(state.chat, state.readings, place, alphabetOf, keep);
+  const { before, through } = look(state.chat, state.readings, place);
   const isAlone = through.length === 1;
   return {
     body: [
@@ -89,14 +89,14 @@ function numbers(place, through) {
   ].filter(([, sum]) => sum);
   const key = place.reply ?? (through.length === 1 ? through[0].key : place.prompt);
   const reading = state.readings.get(key);
-  const isForeign = prompt && prompt.measured !== signature() && alphabetOf(prompt.measured) === alphabetOf(state.model) && !isBusy();
+  const { model } = formOf(state.chat, place.prompt);
   return [
     reading?.tokens.length > 1 ? el("div", { class: "strips" }, strip(reading, key, "surprisal", place), strip(reading, key, "entropy", place)) : null,
     rows.length ? el("div", { class: "stats" }, el("span"), ["tokens", "cross-entropy", "perplexity", "entropy"].map((label) => el("small", {}, label)),
       rows.map(([label, sum]) => [el("small", {}, label), el("b", {}, sum.count.toLocaleString("en")), el("b", {}, decimal(sum.crossEntropy, state.unit)), el("b", {}, perplexity(sum.perplexity)), el("b", {}, decimal(sum.entropy, state.unit))])) : null,
     el("div", { class: "row" }, pills(Object.fromEntries(Object.keys(UNITS).map((unit) => [unit, unit])), state.unit, (unit) => set({ unit }), "Unit"),
-      prompt ? el("small", { "data-tip": "The model behind the numbers of the prompt" }, modelName(prompt.measured)) : null,
-      isForeign ? act("again", `Read the prompt with ${modelName(signature())}`, () => measure(place.prompt)) : null,
+      el("small", {}, modelName(model)),
+      !prompt && !isBusy() && staysIn(state.chat, atPrompt(place.prompt)) ? act("again", "Take the numbers of the prompt", () => measure(place.prompt)) : null,
       act("download", "Tokens as CSV", () => saveTokens(place, through))),
   ];
 }

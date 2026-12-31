@@ -29,18 +29,16 @@ export function sameSpot(a, b) {
 }
 
 // Everything known about a spot: the replies that pass it, the ones drawn freely from it on, and where they go next.
-export function look(chat, readings, spot, alphabetOf, keep = () => true) {
-  const replies = messagesUnder(chat, spot.prompt, "assistant").filter((reply) => keep(reply) && readings.has(reply.key));
+export function look(chat, readings, spot) {
+  const replies = messagesUnder(chat, spot.prompt, "assistant").filter((reply) => readings.has(reply.key));
   const before = spot.reply ? readings.get(spot.reply).tokens.slice(0, spot.depth) : [];
-  const alphabet = spot.reply && alphabetOf(chat.messages[spot.reply].model);
-  const through = replies.filter((reply) => !spot.reply || (alphabetOf(reply.model) === alphabet && startsWith(readings.get(reply.key).tokens, before)));
+  const through = replies.filter((reply) => startsWith(readings.get(reply.key).tokens, before));
   const groups = new Map();
   for (const reply of through) {
     const next = readings.get(reply.key).tokens[spot.depth];
     if (!next) continue;
-    const key = `${alphabetOf(reply.model)}.${next.id}`;
-    if (!groups.has(key)) groups.set(key, { token: next, replies: [] });
-    groups.get(key).replies.push(reply);
+    if (!groups.has(next.id)) groups.set(next.id, { token: next, replies: [] });
+    groups.get(next.id).replies.push(reply);
   }
   return {
     spot,
@@ -53,7 +51,7 @@ export function look(chat, readings, spot, alphabetOf, keep = () => true) {
 
 const startsWith = (tokens, start) => tokens.length >= start.length && start.every((token, index) => tokens[index].id === token.id);
 
-// The probability of the token at `depth`, averaged over the replies that share it. They differ when their models do.
+// The probability of the token at `depth`, averaged over the replies that share it. It may differ a little between runs.
 export function chance(replies, readings, depth) {
   const known = replies.map((reply) => readings.get(reply.key).tokens[depth]?.surprisal).filter((value) => value !== null && value !== undefined);
   return known.length ? known.reduce((sum, value) => sum + Math.exp(-value), 0) / known.length : null;
@@ -65,7 +63,7 @@ const byProbability = (readings, depth) => (a, b) =>
 // The whole chat as points to draw. A point is a prompt, or a stretch of tokens up to the next place where replies
 // part, where one of them was started by hand, where one ends, or at `cut`, the place that is chosen. The name of a
 // point holds while the tree grows around it.
-export function points(chat, readings, alphabetOf, keep = () => true, cut = null) {
+export function points(chat, readings, cut = null) {
   const all = [];
 
   function prompts(parent, above) {
@@ -73,7 +71,7 @@ export function points(chat, readings, alphabetOf, keep = () => true, cut = null
       const point = {
         id: message.key, kind: "prompt", message, above, below: [], start: 0, tokens: readings.get(message.key)?.tokens ?? [],
         spot: atPrompt(message.key),
-        through: messagesUnder(chat, message.key, "assistant").filter((reply) => keep(reply) && readings.has(reply.key)),
+        through: messagesUnder(chat, message.key, "assistant").filter((reply) => readings.has(reply.key)),
         ends: [], chance: null,
       };
       all.push(point);
@@ -88,8 +86,7 @@ export function points(chat, readings, alphabetOf, keep = () => true, cut = null
     for (const reply of replies) {
       const next = readings.get(reply.key).tokens[depth];
       if (!next) continue;
-      const key = `${alphabetOf(reply.model)}.${next.id}`;
-      groups.set(key, [...(groups.get(key) ?? []), reply]);
+      groups.set(next.id, [...(groups.get(next.id) ?? []), reply]);
     }
     const parts = [...groups].map(([key, replies]) => ({ key, replies })).sort(byProbability(readings, depth));
     return parts.map(({ replies }) => stretch(point, replies));
@@ -136,3 +133,46 @@ export function pointOf(all, spot) {
 }
 
 export const textOf = (tokens) => tokens.filter((token) => !token.marker).map((token) => token.text).join("");
+
+// The same words in the trees of other models: right after the same first prompt, or after the same start of a reply.
+export function twins(chat, readings, spot) {
+  const prompt = chat.messages[spot.prompt];
+  if (prompt.parent) return [];
+  const words = spot.reply ? textOf(readings.get(spot.reply).tokens.slice(0, spot.depth)) : "";
+  const others = messagesUnder(chat, null, "user").filter((other) => other.content === prompt.content && other.model !== prompt.model);
+  return others.map((other) => (spot.reply ? spotAfter(chat, readings, other.key, words) : atPrompt(other.key))).filter(Boolean);
+}
+
+function spotAfter(chat, readings, prompt, words) {
+  for (const reply of messagesUnder(chat, prompt, "assistant")) {
+    const tokens = readings.get(reply.key)?.tokens ?? [];
+    for (let depth = 1; depth <= tokens.length; depth += 1) {
+      const start = textOf(tokens.slice(0, depth));
+      if (start === words) return { prompt, reply: reply.key, depth };
+      if (!words.startsWith(start)) break;
+    }
+  }
+  return null;
+}
+
+// Older chats hung the replies of several models on one prompt. Give every model a tree of its own. The numbers of
+// a prompt go to the model that read it. Returns whether anything changed.
+export function partByModel(chat, readings, newKey) {
+  let isParted = false;
+  for (const root of messagesUnder(chat, null, "user").filter((message) => !message.model)) {
+    const [first, ...others] = Map.groupBy(messagesUnder(chat, root.key, "assistant"), (reply) => reply.model);
+    if (!first) continue;
+    root.model = first[0];
+    isParted = true;
+    for (const [model, replies] of others) {
+      const key = newKey();
+      chat.messages[key] = { ...root, key, model, made: replies[0].made, ...(root.at ? { at: { x: root.at.x, y: root.at.y + 1 } } : {}) };
+      for (const reply of replies) reply.parent = key;
+      if (readings.get(root.key)?.measured === model) for (const keyOf of READ_WITH) readings.set(keyOf(key), readings.get(keyOf(root.key)));
+    }
+  }
+  for (const root of messagesUnder(chat, null, "user")) for (const keyOf of READ_WITH) if (root.model && readings.get(keyOf(root.key))?.measured !== root.model) readings.delete(keyOf(root.key));
+  return isParted;
+}
+
+const READ_WITH = [(prompt) => prompt, systemKey, leadKey];

@@ -72,7 +72,6 @@ class App:
         return shown | {
             "system": codec.default_system,
             "sampling": codec.sampling,
-            "alphabet": codec.alphabet,
         }
 
     def tokens(self, body: dict) -> dict:

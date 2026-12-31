@@ -9,8 +9,8 @@ import { el } from "./dom.js";
 import { compareMeanings, likenessOf, MEASURES, textsOf } from "./likeness.js";
 import { name, percent } from "./numbers.js";
 import { act, note, pills, toggle } from "./panel.js";
-import { alphabetOf, changed, keep, modelName, pickedReplies, set, state } from "./state.js";
-import { chance, look, sameSpot } from "./tree.js";
+import { changed, modelName, pickedReplies, set, state } from "./state.js";
+import { chance, look, sameSpot, twins } from "./tree.js";
 
 const MOST_BRANCHES = 6;
 const USD_PER_LETTER = 0.02 / 1e6 / 4; // about four letters make a token
@@ -23,18 +23,19 @@ export function drawMeasures() {
   const spot = placeToMeasure();
   const picked = pickedReplies();
   if (!picked.length) scope = "here";
-  const place = spot && look(state.chat, state.readings, spot, alphabetOf, keep);
+  const place = spot && look(state.chat, state.readings, spot);
   const replies = scope === "picked" ? picked : (place?.samples ?? []);
   const scopes = picked.length ? pills({ here: "Here", picked: `${picked.length} picked` }, scope, (key) => { scope = key; changed(); }, "Which replies") : null;
   if (replies.length < 2) return { body: [scopes, note(place?.through.length ? "Fewer than two replies start here. Grow more." : "Grow some replies first.")] };
-  const sets = scope === "picked" ? [{ name: "Picked", spot: null, replies }, ...byModel(replies, null)] : setsAt(place);
-  const hasModels = new Set(replies.map((reply) => reply.model)).size > 1;
+  const others = scope === "here" ? twins(state.chat, state.readings, spot) : [];
+  const sets = scope === "picked" ? [{ name: "Picked", spot: null, replies }, ...byModel(replies)] : split === "models" && others.length ? setsOf([spot, ...others]) : setsAt(place);
   const measured = rowsAt(sets);
+  const hasOwnName = scope === "here" && split === "models" && others.length > 0;
   return {
     head: act("table", "Table", () => { isTable = !isTable; changed(); }, { "aria-pressed": isTable }),
     body: [
-      el("div", { class: "row" }, scopes, scope === "here" && hasModels ? pills({ branches: "Branches", models: "Models" }, split, (key) => { split = key; changed(); }, "Compare") : null, el("small", {}, `${replies.length} replies`)),
-      sets.length > 1 ? el("div", { class: "branches" }, sets.slice(1).map((one, index) => el("button", {
+      el("div", { class: "row" }, scopes, others.length ? pills({ branches: "Branches", models: "Models" }, split, (key) => { split = key; changed(); }, "Compare") : null, el("small", {}, `${replies.length} replies`)),
+      sets.length > 1 ? el("div", { class: "branches" }, hasOwnName ? el("b", {}, sets[0].name) : null, sets.slice(1).map((one, index) => el("button", {
         class: lit === index + 1 ? "lit" : "", "data-id": `branch-${one.name}`, "data-tip": `${one.replies.length} ${one.replies.length === 1 ? "reply" : "replies"}${one.chance ? `, probability ${percent(one.chance)}` : ""}`,
         onmouseenter: () => light(index + 1), onmouseleave: () => light(null), onclick: () => one.spot && !sameSpot(one.spot, spot) && choose(one.spot),
       }, one.name))) : null,
@@ -52,7 +53,6 @@ function light(index) {
 
 function setsAt(place) {
   const here = { name: "Here", spot: place.spot, replies: place.samples };
-  if (split === "models" && new Set(place.samples.map((reply) => reply.model)).size > 1) return [here, ...byModel(place.samples, place.spot)];
   if (place.branches.length < 2) return [here];
   const { depth, prompt } = place.spot;
   return [here, ...place.branches.slice(0, MOST_BRANCHES).map(({ token, replies }) => ({
@@ -61,9 +61,12 @@ function setsAt(place) {
   })).filter((one) => one.replies.length)];
 }
 
-function byModel(replies, spot) {
+// The same words in the tree of every model that has them.
+const setsOf = (spots) => spots.map((spot) => ({ name: modelName(state.chat.messages[spot.prompt].model), spot, replies: look(state.chat, state.readings, spot).samples })).filter((one) => one.replies.length);
+
+function byModel(replies) {
   const groups = Map.groupBy(replies, (reply) => reply.model);
-  return groups.size > 1 ? [...groups].map(([model, own]) => ({ name: modelName(model), spot, replies: own })) : [];
+  return groups.size > 1 ? [...groups].map(([model, own]) => ({ name: modelName(model), spot: null, replies: own })) : [];
 }
 
 // Every measure as { label, tip, values, most, colour, key }, with one value per set.
@@ -94,7 +97,7 @@ function rowsAt(sets) {
 
 function defaultAt(spot) {
   if (!state.chat.messages[spot.prompt] || (spot.reply && !state.readings.has(spot.reply))) return null;
-  const rows = rowsOf(look(state.chat, state.readings, spot, alphabetOf, keep).samples);
+  const rows = rowsOf(look(state.chat, state.readings, spot).samples);
   return rows && summary(rows).core;
 }
 

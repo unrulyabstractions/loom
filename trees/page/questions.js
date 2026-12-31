@@ -3,7 +3,7 @@
 import { axisColour, coreOf, costOfJudging, groupsOf, isBroken, judge, judgingNow, questionsOf, setQuestions, unjudged } from "./axes.js";
 import { el, PRIVATE } from "./dom.js";
 import { act, note, pills } from "./panel.js";
-import { alphabetOf, keep, set, state } from "./state.js";
+import { set, state } from "./state.js";
 import { placeToMeasure } from "./board.js";
 import { look } from "./tree.js";
 
@@ -17,7 +17,7 @@ const TIPS = {
 export function drawQuestions() {
   const groups = groupsOf().map((group) => group.map((axis) => questionsOf()[axis]));
   const place = placeToMeasure();
-  const core = place && coreOf(look(state.chat, state.readings, place, alphabetOf, keep).samples);
+  const core = place && coreOf(look(state.chat, state.readings, place).samples);
   let axis = -1;
   const rows = groups.map((group, number) => el("div", { class: "group" }, group.map((question, index) => {
     axis += 1;

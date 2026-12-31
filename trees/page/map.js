@@ -123,7 +123,7 @@ function plot() {
 }
 
 function tell(event, point, other, cosine) {
-  $("#tip").replaceChildren(el("b", {}, point.message.model ? modelName(point.message.model) : "Prompt"), el("p", {}, point.text.slice(0, 320)), other ? el("p", {}, el("small", {}, `nearest, cosine ${cosine.toFixed(2)}`), ` ${other.text.slice(0, 110)}`) : "");
+  $("#tip").replaceChildren(el("b", {}, point.message.role === "user" ? "Prompt" : modelName(point.message.model)), el("p", {}, point.text.slice(0, 320)), other ? el("p", {}, el("small", {}, `nearest, cosine ${cosine.toFixed(2)}`), ` ${other.text.slice(0, 110)}`) : "");
   showTip(event.target.getBoundingClientRect());
 }
 

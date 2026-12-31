@@ -4,7 +4,6 @@ Two formats exist. "chat" is the checkpoint's own chat template. "plain" joins t
 them, which is how the study asks for its stories and what a base model was trained on.
 """
 
-import hashlib
 import json
 from dataclasses import dataclass
 from itertools import accumulate
@@ -50,13 +49,7 @@ class Codec:
         self.end_ids = frozenset({*_end_tokens(configs), self._reply_end()})
         self.sampling = {key: configs[1][key] for key in ("temperature", "top_p") if key in configs[1]}
         self.default_system = self._default_system()
-        added = self._tokenizer.get_added_tokens_decoder()
-        self.special_ids = frozenset(added)
-        special = {token.content for token in added.values()}
-        words = self._tokenizer.get_vocab(with_added_tokens=False).items()
-        words = sorted(item for item in words if item[0] not in special)
-        self.alphabet = hashlib.sha256(json.dumps(words).encode()).hexdigest()[:12]
-        """Names the vocabulary. Texts of checkpoints that share it can hang on one tree."""
+        self.special_ids = frozenset(self._tokenizer.get_added_tokens_decoder())
 
     def bytes_of(self, token: int) -> bytes:
         return self._bytes.get(token, b"")

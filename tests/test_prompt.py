@@ -44,10 +44,3 @@ def test_special_tokens_are_known_as_such(model):
     special = [own.bytes_of(id).decode() for id in template if id in own.special_ids]
     assert special and all(name.startswith("<") and name.endswith(">") for name in special)
     assert not own.special_ids & {t.id for t in own.tokens(True, None, MESSAGES[:1], []) if not t.marker}
-
-
-def test_stages_of_a_family_share_an_alphabet():
-    alphabets = {}
-    for model in READY:
-        alphabets.setdefault(model.family.split()[0], set()).add(codec(model).alphabet)
-    assert all(len(found) == 1 for found in alphabets.values())

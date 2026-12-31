@@ -1,7 +1,7 @@
 // Typing on the board. The words go where the tree is chosen: into a new prompt, after the words of a reply, or
 // under a finished one as the next message.
 
-import { addMessage, formOf, spotOf } from "./chat.js";
+import { addMessage, formOf, spotOf, staysIn } from "./chat.js";
 import { el, PRIVATE } from "./dom.js";
 import { changed, isBusy, isEmpty, set, state } from "./state.js";
 import { atPrompt, textOf } from "./tree.js";
@@ -50,10 +50,14 @@ export async function send() {
   if (isBusy()) return;
   const text = typing.textContent;
   const { chat, spot } = state;
-  if (form === "prompt" || form === "next") {
+  if (form === "next") {
     if (!text.trim()) return;
-    const parent = form === "next" ? spot.reply : null;
-    const message = addMessage({ parent, role: "user", content: text, ...(parent ? {} : { at: blankPlace() }) });
+    clear();
+    return grow(spot, { next: text });
+  }
+  if (form === "prompt") {
+    if (!text.trim()) return;
+    const message = addMessage({ parent: null, role: "user", content: text, at: blankPlace() });
     const { starts = [], questions } = example ?? {};
     if (questions && !chat.questions.length) Object.assign(chat, questions);
     clear();
@@ -62,7 +66,7 @@ export async function send() {
     return starts.length ? growAll(message.key, starts) : grow(spotOf(chat, message.key));
   }
   if (!text) return growHere();
-  const before = form === "words" ? textOf(state.readings.get(spot.reply).tokens.slice(0, spot.depth)) : formOf(chat, spot.prompt).plain ? chat.messages[spot.prompt].content : "";
+  const before = form === "words" ? textOf(state.readings.get(spot.reply).tokens.slice(0, spot.depth)) : (staysIn(chat, spot) ? formOf(chat, spot.prompt).plain : state.plain) ? chat.messages[spot.prompt].content : "";
   clear();
   return grow(spot, { start: spaced(before, text) });
 }

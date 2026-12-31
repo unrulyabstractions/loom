@@ -2,18 +2,20 @@
 
 import { post, run } from "./api.js";
 import { judge } from "./axes.js";
-import { addMessage, formOf, hasSameForm, save, saveReading, saveUnfinished } from "./chat.js";
+import { placeUnder } from "./board.js";
+import { addMessage, formOf, save, saveReading, saveUnfinished, staysIn } from "./chat.js";
 import { bits, changed, isBusy, set, signature, state } from "./state.js";
-import { atPrompt, leadKey, messagesUnder, path, systemKey } from "./tree.js";
+import { atPrompt, leadKey, messagesUnder, path, systemKey, textOf } from "./tree.js";
 
 const SAVE_EVERY_MS = 1500;
 const SAVING_SHARE = 0.05; // of the time, at most: long replies are saved less often
 
-// Write replies that go on from a spot. `start` is text to put first. Every reply becomes a message under the prompt.
-export function grow(spot, { start = "", replies = state.settings.replies } = {}) {
-  const from = spot.reply ? state.readings.get(spot.reply).tokens.slice(0, spot.depth) : [];
+// Write replies that go on from a spot. `start` is text to put first, and `next` a new message to answer. Every reply
+// becomes a message under the prompt.
+export function grow(spot, { start = "", next = null, replies = state.settings.replies } = {}) {
   return work(async (running) => {
-    const place = spot.depth ? spot : atPrompt(promptFor(spot.prompt));
+    const from = staysIn(state.chat, spot) ? goOn(spot, start, next) : startAnew(spot, start, next);
+    const place = { prompt: from.prompt };
     keepSaving(running);
     const rows = new Map();
     let seeds = [];
@@ -28,8 +30,11 @@ export function grow(spot, { start = "", replies = state.settings.replies } = {}
       running.keys.add(reply.key);
       return reply;
     };
-    for await (const event of ask(place.prompt, { reply: from.map((token) => token.id), start, settings: { ...state.settings, replies } })) {
-      if (event.type === "prompt") given = keepReadings(event.tokens, place.prompt);
+    for await (const event of ask(from, { reply: from.reply, start: from.start, settings: { ...state.settings, replies } })) {
+      if (event.type === "prompt") {
+        place.prompt = plant(from, event.tokens);
+        given = keepReadings(event.tokens, place.prompt);
+      }
       else if (event.type === "writing") seeds = event.seeds;
       else if (event.type === "token") {
         const { type, row, ...token } = event;
@@ -61,12 +66,48 @@ async function keepSaving(running) {
   }
 }
 
-// The prompt that replies go under. In another format or with another system prompt it starts a tree of its own.
-function promptFor(key) {
-  const prompt = state.chat.messages[key];
-  if (hasSameForm(state.chat, key)) return key;
-  const same = messagesUnder(state.chat, null, "user").find((other) => other.content === prompt.content && hasSameForm(state.chat, other.key));
-  return (same ?? addMessage({ parent: null, role: "user", content: prompt.content })).key;
+const textsTo = (prompt) => path(state.chat, prompt).map(({ role, content }) => ({ role, content }));
+
+// Go on in the same tree. What the model reads: the messages, and the tokens of the reply up to the spot.
+function goOn(spot, start = "", next = null) {
+  if (next !== null) spot = atPrompt(addMessage({ parent: spot.reply, role: "user", content: next }).key);
+  const reply = spot.reply ? state.readings.get(spot.reply).tokens.slice(0, spot.depth).map((token) => token.id) : [];
+  if (next !== null) set({ spot });
+  return { prompt: spot.prompt, messages: textsTo(spot.prompt), reply, start };
+}
+
+// Start the tree of another model, format or system prompt, or go on in the one that is there. It gets the same words
+// up to the spot. Its tokens are its own.
+function startAnew(spot, start, next) {
+  const words = spot.reply ? textOf(state.readings.get(spot.reply).tokens.slice(0, spot.depth)) : "";
+  const messages = textsTo(spot.prompt);
+  if (next !== null) messages.push({ role: "assistant", content: words }, { role: "user", content: next });
+  const [{ content }] = messages;
+  const known = messagesUnder(state.chat, null, "user").find((other) => other.content === content && staysIn(state.chat, atPrompt(other.key)));
+  const root = known ?? addMessage({ parent: null, role: "user", content, at: placeUnder(spot.prompt) });
+  set({ spot: atPrompt(root.key) });
+  return { prompt: root.key, messages, reply: [], start: next === null ? words + start : start };
+}
+
+// Put the messages after the first one into a new tree, now that their tokens are known. Returns the last prompt.
+function plant({ prompt, messages }, tokens) {
+  const depth = path(state.chat, prompt).length;
+  for (const [offset, { role, content }] of messages.slice(depth).entries()) {
+    const parent = prompt;
+    const known = messagesUnder(state.chat, parent, role).find((message) => message.content === content);
+    if (known) {
+      prompt = known.key;
+      continue;
+    }
+    const read = tokens.filter((token) => token.message === depth + offset);
+    const own = read.filter((token) => !token.marker).map(({ message, ...token }) => ({ ...token, given: true }));
+    prompt = addMessage({ parent, role, content, ...(role === "assistant" ? { model: signature(), given: own.length, reason: "given" } : {}) }).key;
+    if (role === "assistant") {
+      const lead = read.filter((token) => token.marker).map(({ message, ...token }) => token);
+      for (const [key, tokens] of [[prompt, own], [leadKey(parent), lead]]) state.readings.set(key, { measured: signature(), tokens }), saveReading(key);
+    }
+  }
+  return prompt;
 }
 
 // One tree from a prompt, with the replies started in several ways. An empty start leaves the model free.
@@ -77,7 +118,7 @@ export async function growAll(prompt, starts) {
 
 // Take the numbers of a prompt with the current model.
 export const measure = (prompt) => work(async () => {
-  for await (const event of ask(prompt, { reply: [], settings: { ...state.settings, max_tokens: 0, replies: 1 } })) if (event.type === "prompt") keepReadings(event.tokens, prompt);
+  for await (const event of ask(goOn(atPrompt(prompt)), { reply: [], settings: { ...state.settings, max_tokens: 0, replies: 1 } })) if (event.type === "prompt") keepReadings(event.tokens, prompt);
 });
 
 export const preload = () => work(async () => {
@@ -110,9 +151,8 @@ async function work(act, isLoadOnly = false) {
   return !running.isStopped;
 }
 
-async function* ask(prompt, body) {
+async function* ask({ prompt, messages }, body) {
   const running = state.run;
-  const messages = path(state.chat, prompt).map(({ role, content }) => ({ role, content }));
   const { plain, system } = formOf(state.chat, prompt);
   for await (const event of run({ model: state.model, bits: bits(), plain, system: plain ? null : system, messages, ...body })) {
     if (event.type === "loading") running.phase = "Loading";

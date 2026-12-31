@@ -1,8 +1,8 @@
 // The chat that is open: made, changed, saved, and opened again.
 
 import { get, put, remove } from "./api.js";
-import { changed, defaultSystem, newKey, set, state } from "./state.js";
-import { atPrompt, path, textOf, withAllBelow } from "./tree.js";
+import { changed, defaultSystem, modelOf, newKey, set, signature, state } from "./state.js";
+import { atPrompt, partByModel, path, textOf, withAllBelow } from "./tree.js";
 
 const SAVE_AFTER_MS = 400;
 const LONGEST_TITLE = 60;
@@ -14,7 +14,6 @@ const unfinished = new Map(); // replies that are being written, as they were la
 export async function newChat() {
   await saveWaiting();
   state.readings = new Map();
-  state.hidden = new Set();
   const chat = { id: newKey(), title: "", created: Date.now(), updated: Date.now(), messages: {}, questions: [], groups: [], pattern: "" };
   sessionStorage.removeItem("chat");
   set({ chat, spot: null, reference: null });
@@ -30,13 +29,16 @@ export async function openChat(id) {
   await saveWaiting();
   const [chat, readings] = await Promise.all([get(`chats/${id}`), get(`chats/${id}/readings`)]);
   state.readings = new Map(Object.entries(readings));
-  state.hidden = new Set();
   const lost = Object.values(chat.messages).filter((message) => message.role === "assistant" && !state.readings.has(message.key));
   for (const { key } of lost) for (const below of withAllBelow(chat, key)) delete chat.messages[below];
   // The page may have closed between saving the tokens of a reply and saving its text.
   for (const message of Object.values(chat.messages)) if (message.reason === "stopped") message.content = textOf(state.readings.get(message.key).tokens);
   sessionStorage.setItem("chat", id);
+  const isParted = partByModel(chat, state.readings, newKey);
   set({ chat, spot: null, reference: null });
+  if (!isParted) return;
+  for (const key of state.readings.keys()) if (!(key in readings)) saveReading(key);
+  save();
 }
 
 // The place right after a message.
@@ -50,8 +52,8 @@ export function addMessage(message) {
   const { chat } = state;
   lastMade = Math.max(Date.now(), lastMade + 1);
   const added = { key: newKey(), made: lastMade, ...message };
-  // A tree keeps the format and the system prompt that its first prompt was read with.
-  if (!added.parent) Object.assign(added, { plain: state.plain, system: state.plain ? null : (state.system ?? defaultSystem()) });
+  // A tree belongs to one model, in one format and under one system prompt.
+  if (!added.parent) Object.assign(added, { model: signature(), plain: state.plain, system: state.plain ? null : (state.system ?? defaultSystem()) });
   chat.messages[added.key] = added;
   sessionStorage.setItem("chat", chat.id);
   if (!chat.title && added.content.trim()) chat.title = added.content.trim().replace(/\s+/g, " ").slice(0, LONGEST_TITLE);
@@ -61,13 +63,16 @@ export function addMessage(message) {
 
 export function formOf(chat, key) {
   const [root] = path(chat, key);
-  return { plain: root.plain ?? chat.plain ?? false, system: root.system ?? chat.system ?? defaultSystem() };
+  const model = root.model ?? signature();
+  return { model, plain: root.plain ?? chat.plain ?? false, system: root.system ?? chat.system ?? modelOf(model)?.system ?? "" };
 }
 
-// Whether the next replies to a prompt would stay in its tree. Below a reply they always do.
-export function hasSameForm(chat, key) {
-  if (chat.messages[key].parent) return true;
-  const { plain, system } = formOf(chat, key);
+// Whether the next replies at a spot belong to its tree. Another model never does. Another format or system prompt
+// starts anew at the first prompt, and further down the tree keeps its own.
+export function staysIn(chat, spot) {
+  const { model, plain, system } = formOf(chat, spot.prompt);
+  if (model !== signature()) return false;
+  if (spot.depth || chat.messages[spot.prompt].parent) return true;
   return plain === state.plain && (plain || system === (state.system ?? defaultSystem()));
 }
 

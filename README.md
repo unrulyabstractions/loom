@@ -26,7 +26,7 @@ The page opens in your browser. Models come from Hugging Face. The app uses thos
 
 **Go on from any place.** Click a card, a word inside it, or a likely token that no reply took. Then grow more replies from there, or type words of your own first. After a finished reply, type the next message.
 
-**Compare stages.** Stages of one family share a vocabulary, so their replies hang on one tree.
+**Compare models.** A tree belongs to one model, which is named above it. Choose another model and grow again. It gets a tree of its own from the same words. The measures then compare both at the same place.
 
 **Read the tokens.** Color the texts by their tokens, their surprisal or their entropy. The panel shows cross-entropy, perplexity and entropy. Point at a colored token to see the others that were likely.
 

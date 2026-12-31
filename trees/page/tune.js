@@ -1,11 +1,11 @@
 // The settings of the model, and the notice about it: the model itself, its system prompt, and how tokens are drawn.
 
 import { get, post } from "./api.js";
-import { hasSameForm } from "./chat.js";
+import { staysIn } from "./chat.js";
 import { $, el, icon, patch, PRIVATE } from "./dom.js";
 import { savePrompt } from "./library.js";
 import { act, pills, toggle, togglePanel } from "./panel.js";
-import { currentModel, defaultSystem, modelName, set, state } from "./state.js";
+import { currentModel, defaultSystem, modelName, modelOf, set, signature, state } from "./state.js";
 import { systemCount } from "./template.js";
 import { placeIn } from "./tree.js";
 import { preload } from "./write.js";
@@ -45,6 +45,15 @@ export function choose(key) {
   if (!isSame && currentModel().ready) preload();
 }
 
+// Take the model of a tree, with the format and the system prompt of that tree.
+export function useModel({ model: signed, plain, system }) {
+  const model = modelOf(signed);
+  if (!model) return;
+  const before = signature();
+  set({ model: model.key, exact: Number(signed.split("@")[1]) === model.precisions[0], plain, ...(plain ? {} : { system: system === model.system ? null : system }) });
+  if (signature() !== before && model.ready) preload();
+}
+
 // Ask the server how its models are, and keep asking while one is on its way.
 export async function refresh() {
   const { models, judges } = await get("state");
@@ -78,7 +87,7 @@ export function drawTune() {
   const { settings } = state;
   const system = state.system ?? defaultSystem();
   const place = placeIn(state.chat, state.spot);
-  const isOther = place && !hasSameForm(state.chat, place.prompt);
+  const isOther = place && !staysIn(state.chat, place);
   const change = (key, value) => set({ settings: { ...state.settings, [key]: value } });
   const typed = (key, least, most) => (event) => {
     const value = Number(event.target.value);
