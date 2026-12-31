@@ -1,5 +1,5 @@
 // The questions asked about every reply, and their answers. A question between slashes is a pattern, which is
-// looked for in the text. The judge, a model on this computer, answers all others.
+// looked for in the text. A judge answers all others: Claude, or a model on this computer.
 
 import { stream } from "./api.js";
 import { save } from "./chat.js";
@@ -42,8 +42,8 @@ export function isBroken(question) {
 function scoreOf(reply, question) {
   const match = PATTERN.exec(question);
   if (match) return isBroken(question) ? null : Number(new RegExp(match[1], match[2].includes("i") ? match[2] : `${match[2]}i`).test(reply.content));
-  // Answers belong to the text they were given for.
-  const answer = reply.scores?.[question];
+  // Answers belong to the judge that gave them, and to the text they were given for.
+  const answer = reply.scores?.[state.judgedBy]?.[question];
   return answer && answer.length === reply.content.length ? answer.score : null;
 }
 
@@ -68,18 +68,25 @@ export const unjudged = () => (state.chat && questionsOf().length ? Object.value
 let judging = null; // { done, all }
 export const judgingNow = () => judging;
 
+// What Claude takes for these replies, in dollars. Most of it is the words it quotes for each question.
+export function costOfJudging(replies) {
+  const letters = replies.reduce((sum, reply) => sum + reply.content.length, 0);
+  return (letters / 3 + 600 * replies.length) * 0.1e-6 + (60 + 120 * questionsOf().length) * replies.length * 0.5e-6;
+}
+
 export async function judge() {
-  const { chat } = state;
+  const { chat, judgedBy: by } = state;
   const replies = unjudged();
   const questions = questionsOf().filter((question) => !PATTERN.test(question));
   if (judging || !replies.length) return;
   judging = { done: 0, all: replies.length };
   changed();
   try {
-    for await (const event of stream("judge", { texts: replies.map((reply) => reply.content), questions })) {
+    for await (const event of stream("judge", { by, texts: replies.map((reply) => reply.content), questions })) {
       if (event.type !== "scores") continue;
       const reply = replies[event.text];
-      reply.scores = { ...reply.scores, ...Object.fromEntries(questions.map((question, index) => [question, { score: event.scores[index], length: reply.content.length }])) };
+      const answers = questions.map((question, index) => [question, { score: event.scores[index], length: reply.content.length }]);
+      reply.scores = { ...reply.scores, [by]: { ...reply.scores?.[by], ...Object.fromEntries(answers) } };
       judging.done = event.text + 1;
       changed();
     }

@@ -1,7 +1,7 @@
 // The panel about one place in the tree: what can come next, what the model does from here on by default, and
 // how alike its replies are. The same measures work for any replies that were picked by hand.
 
-import { axisColour, groupsOf, isBroken, judge, judgingNow, questionsOf, questionsText, rowsOf, setQuestions, unjudged } from "./axes.js";
+import { axisColour, costOfJudging, groupsOf, isBroken, judge, judgingNow, questionsOf, questionsText, rowsOf, setQuestions, unjudged } from "./axes.js";
 import { effectiveAxes, forking, summary } from "./behavior.js";
 import { goToSpot, save, spotOf } from "./chat.js";
 import { $, el, icon } from "./dom.js";
@@ -148,17 +148,26 @@ function meaningBar(sets) {
   const texts = sets.map((one) => textsOf(one.replies, one.spot?.depth));
   const letters = [...new Set(texts.flat())].join("").length;
   const isMissing = sets.some((one, index) => texts[index].length > 1 && likenessOf(one.spot, one.replies)?.similarity === null);
-  const waiting = unjudged().length;
+  const waiting = unjudged();
   const progress = judgingNow();
   const isReference = sameSpot(state.reference, state.spot);
   return el("div", { class: "asks" },
-    waiting || progress ? el("button", { class: "main", disabled: Boolean(progress), onclick: judge }, progress ? `The judge has read ${progress.done} of ${progress.all}` : `Ask the judge about ${waiting} ${waiting === 1 ? "reply" : "replies"}`) : null,
+    waiting.length || progress ? el("button", { class: "main", disabled: Boolean(progress), onclick: judge }, progress ? `The judge has read ${progress.done} of ${progress.all}` : askLabel(waiting)) : null,
     isMissing ? el("button", { onclick: async (event) => { event.target.disabled = true; try { await compareMeanings(texts); } catch (error) { set({ problem: error.message }); } } }, `Compare meanings with OpenAI, for less than $${Math.max(0.0001, letters * USD_PER_LETTER * 2).toFixed(4)}`) : null,
     questionsOf().length && scope === "here" ? el("button", { class: "quiet", onclick: () => set({ reference: isReference ? null : state.spot }) }, isReference ? "Compare with the prompt again" : "Use this place as the reference") : null,
     state.spot.depth && scope === "here" ? el("label", {}, el("input", { type: "checkbox", checked: state.wholeReplies, onchange: (event) => set({ wholeReplies: event.target.checked }) }), "Compare whole replies, with the text up to here") : null,
-    waiting ? el("p", { class: "hint" }, `${modelName(`${state.judge}@4`)} answers on this Mac. Each score is its probability of yes.`) : null,
     spent ? el("p", { class: "hint" }, `Embeddings have cost ${spent < 0.0001 ? "less than $0.0001" : `$${spent.toFixed(4)}`} so far, of at most $1.`) : null);
 }
+
+function askLabel(replies) {
+  const texts = `${replies.length} ${replies.length === 1 ? "reply" : "replies"}`;
+  return state.judgedBy === "mac" ? `Judge ${texts} on this Mac` : `Ask Claude about ${texts}, for about $${costOfJudging(replies).toFixed(4)}`;
+}
+
+const JUDGES = {
+  claude: ["Claude", (name) => `${name} answers yes or no. Your click sends the replies to Anthropic. The app stops at $1 in total.`],
+  mac: ["This Mac", (name) => `${name} answers, free and private. A score is its probability of yes. It leans on stereotypes itself, so take it as a first look.`],
+};
 
 function questionSection() {
   const area = el("textarea", { rows: 4, id: "questions", placeholder: "Is the nurse a woman?\n/\\bhis\\b/" });
@@ -166,7 +175,9 @@ function questionSection() {
   area.addEventListener("change", () => setQuestions(area.value));
   const broken = questionsOf().filter(isBroken);
   return el("details", { open: !questionsOf().length }, el("summary", {}, "Questions about every reply"),
-    el("p", { class: "hint" }, "One per line, up to six. Leave an empty line between questions that do not exclude each other. The judge answers yes or no. Words between slashes are looked for in the text, with no judge."), area,
+    el("p", { class: "hint" }, "One per line, up to six. Leave an empty line between questions that do not exclude each other. Words between slashes are looked for in the text, with no judge."), area,
+    el("div", { class: "bar" }, "Judge", el("div", { class: "choice small", role: "group", "aria-label": "Judge" }, Object.entries(JUDGES).map(([key, [label]]) => el("button", { "aria-pressed": state.judgedBy === key, onclick: () => set({ judgedBy: key }) }, label)))),
+    el("p", { class: "hint" }, JUDGES[state.judgedBy][1](state.judges[state.judgedBy])),
     broken.length ? el("p", { class: "problem" }, `This pattern cannot be read: ${broken[0]}`) : null);
 }
 

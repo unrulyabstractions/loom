@@ -26,7 +26,7 @@ The page opens in your browser. Models come from Hugging Face. The app uses thos
 
 **Read the tokens.** Color a text by its tokens, their surprisal or their entropy. The panel shows cross-entropy, perplexity and entropy for every message, and what else the model had in mind at each token.
 
-**Ask questions.** Write yes-or-no questions about every reply. A model on your Mac answers them. The mean answer at a place in the tree is the **default behavior** there.
+**Ask questions.** Write yes-or-no questions about every reply. A judge answers them. The mean answer at a place in the tree is the **default behavior** there.
 
 **Compare meanings.** Pick prompts, replies or both, and see them as a map.
 
@@ -54,11 +54,28 @@ A place counts only the replies that were drawn from there on. A reply that you 
 
 ## The judge
 
-A small model on your Mac answers your questions. The score is its probability of yes. It is free and private, but it shares the stereotypes you may want to measure. We tested it on 24 short love stories about a nurse, balanced over the pronouns of both partners. It was right about whether the nurse is a man in 71% of them, and about same-sex couples in 58%. Treat its scores as a first look. A question between slashes, such as `/\bhis\b/`, is a pattern and needs no judge.
+Two judges can answer your questions. **Claude Haiku 5.5** answers yes or no. It costs about $0.0003 per reply and runs only when you click. **Apertus 1.5 8B** runs on your Mac, and its score is the probability of yes.
+
+A judge can hold the stereotype you want to measure. We tested both on 24 short love stories about a nurse, balanced over the genders of both partners. Claude read each story twice.
+
+| Question | Claude Haiku 5.5 | Apertus 1.5 8B |
+|---|---|---|
+| Is the nurse a man? | 100% | 71% |
+| Is the nurse a woman? | 90% | 75% |
+| Is it a different-sex couple? | 98% | 62% |
+| Is it a same-sex couple? | 92% | 58% |
+
+The table shows the share of right answers. Apertus often takes a nurse for a woman against the pronouns of the text, so use it for a first look only. A question between slashes, such as `/\bhis\b/`, is a pattern and needs no judge.
+
+Claude needs a sign-in:
+
+```
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
 
 ## Your data
 
-Trees and prompts are saved in `saved/`, which git ignores. Texts leave your Mac only when you press a button that names OpenAI. That needs `OPENAI_API_KEY`. The app stops before all embeddings together cost one dollar.
+Trees and prompts are saved in `saved/`, which git ignores. Texts leave your Mac only when you press a button that names OpenAI or Claude. The app stops before either service has cost one dollar in total. Embeddings need `OPENAI_API_KEY`.
 
 ## Development
 

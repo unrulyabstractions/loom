@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 
 from trees import embeddings
-from trees.embeddings import Embedder, EmbeddingError, project
+from trees.costs import Ledger, LimitError
+from trees.embeddings import Embedder, project
 
 VECTORS = {"a": [3.0, 0.0, 0.0], "b": [0.0, 2.0, 0.0], "c": [0.0, 1.0, 1.0]}
 
@@ -32,13 +33,13 @@ def test_no_text_is_paid_for_twice(openai):
     embedder.embed(["b", "c"])
     assert requests == [["a", "b"], ["c"]]
     assert embedder.known(["a", "c"]) and not embedder.known(["d"])
-    assert embedder.spent_usd == pytest.approx(30 * embeddings.USD_PER_TOKEN)
+    assert embedder.ledger.spent_usd == pytest.approx(30 * embeddings.USD_PER_TOKEN)
 
 
-def test_the_limit_stops_a_request_before_it_is_sent(openai, monkeypatch):
+def test_the_limit_stops_a_request_before_it_is_sent(openai, monkeypatch, tmp_path):
     embedder, requests = openai
-    monkeypatch.setattr(embeddings, "LIMIT_USD", 1e-9)
-    with pytest.raises(EmbeddingError, match="limit"):
+    monkeypatch.setattr(embedder, "ledger", Ledger(tmp_path / "costs.jsonl", 1e-9))
+    with pytest.raises(LimitError):
         embedder.embed(["a"])
     assert requests == []
 

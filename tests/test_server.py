@@ -1,6 +1,7 @@
 import http.client
 import json
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -35,7 +36,7 @@ class FakeEngine:
 
 
 class NoEmbedder:
-    spent_usd = 0.0
+    ledger = SimpleNamespace(spent_usd=0.0)
 
     def known(self, texts):
         return False
@@ -44,13 +45,18 @@ class NoEmbedder:
         raise AssertionError("a text would have gone to OpenAI")
 
 
+class NoClaude:
+    def ask(self, texts, questions):
+        yield {"type": "scores", "text": 0, "scores": [1]}
+
+
 @pytest.fixture
 def site(tmp_path, monkeypatch):
     monkeypatch.setattr(Checkpoint, "is_ready", True)
     engine = FakeEngine()
     catalogue = Catalogue({MODEL.key: MODEL}, {MODEL.key: MODEL}, MODEL, 4)
     stores = Store(tmp_path / "prompts", prompt_summary), Store(tmp_path / "chats", chat_summary)
-    server = make_server(App(catalogue, engine, NoEmbedder(), *stores), 0)
+    server = make_server(App(catalogue, engine, NoEmbedder(), NoClaude(), *stores), 0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
 
@@ -90,6 +96,15 @@ def test_plain_text_has_no_system_prompt(site):
     ask, engine = site
     ask("POST", "/api/run", RUN | {"plain": True})
     assert engine.runs[0].work.system is None
+
+
+def test_only_the_named_judge_gets_the_texts(site):
+    ask, engine = site
+    work = {"texts": ["a"], "questions": ["b?"]}
+    assert json.loads(ask("POST", "/api/judge", work | {"by": "claude"})[1])["scores"] == [1]
+    assert engine.runs == []
+    ask("POST", "/api/judge", work | {"by": "mac"})
+    assert engine.runs[0].work.questions == ("b?",)
 
 
 def test_wrong_requests_get_a_reason(site):

@@ -12,6 +12,7 @@ from urllib.parse import unquote, urlsplit
 import numpy as np
 
 from .checkpoints import Catalogue, Checkpoint, Downloads
+from .claude import NAME, ClaudeJudge
 from .diversity import alikeness
 from .embeddings import MODEL, Embedder, project
 from .engine import Engine, Questions, Request, Run
@@ -27,11 +28,18 @@ class App:
     """What the page can ask for."""
 
     def __init__(
-        self, catalogue: Catalogue, engine: Engine, embedder: Embedder, prompts: Store, chats: Store
+        self,
+        catalogue: Catalogue,
+        engine: Engine,
+        embedder: Embedder,
+        claude: ClaudeJudge,
+        prompts: Store,
+        chats: Store,
     ) -> None:
         self.models = catalogue.checkpoints
         self.engine = engine
         self.embedder = embedder
+        self.claude = claude
         self.downloads = Downloads()
         self.stores = {"prompts": prompts, "chats": chats}
         self._judge = catalogue.judge
@@ -41,7 +49,7 @@ class App:
         return {
             "loaded": self.engine.loaded,
             "models": [self._describe(model) for model in self.models.values()],
-            "judge": self._judge.key,
+            "judges": {"mac": f"{self._judge.family} {self._judge.stage}", "claude": NAME},
             "embedder": MODEL,
         }
 
@@ -74,7 +82,7 @@ class App:
         texts = body["texts"]
         if len(texts) < 2 or not all(isinstance(text, str) and text.strip() for text in texts):
             raise ValueError("a map needs at least two texts, and none of them empty")
-        return project(self.embedder.embed(texts)) | {"spent": self.embedder.spent_usd}
+        return project(self.embedder.embed(texts)) | {"spent": self.embedder.ledger.spent_usd}
 
     def diversity(self, body: dict) -> dict:
         """How alike the replies of each group are. Texts go to OpenAI only when `embed` asks for it."""
@@ -88,7 +96,7 @@ class App:
             whole = vectors is not None and group and all(text in vectors for text in group)
             own = np.stack([vectors[text] for text in group]) if whole else None
             found.append(alikeness(group, own, body.get("pattern") or ""))
-        return {"groups": found, "embedded": vectors is not None, "spent": self.embedder.spent_usd}
+        return {"groups": found, "embedded": vectors is not None, "spent": self.embedder.ledger.spent_usd}
 
     def run(self, body: dict) -> Iterator[dict]:
         """Load a model, read a conversation, and answer it. The events are for the page as they come."""
@@ -109,7 +117,9 @@ class App:
         )
 
     def judge(self, body: dict) -> Iterator[dict]:
-        """Ask the judge every question about every text."""
+        """Every question about every text, answered by Claude or by the model on this Mac."""
+        if body["by"] == "claude":
+            return self.claude.ask(body["texts"], body["questions"])
         _need(self._judge)
         return self._stream(Questions(tuple(body["texts"]), tuple(body["questions"])))
 

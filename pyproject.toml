@@ -5,6 +5,7 @@ description = "Talk to language models on a Mac, and explore the tree of everyth
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+  "anthropic>=1",
   "httpx>=0.27",
   "huggingface-hub>=1.0",
   "jinja2>=3.1",

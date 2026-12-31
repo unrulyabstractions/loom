@@ -4,7 +4,6 @@ Texts go to OpenAI only when the page asks for a map. Vectors are kept on disk, 
 """
 
 import hashlib
-import json
 import os
 import threading
 from collections.abc import Iterator
@@ -12,6 +11,8 @@ from pathlib import Path
 
 import httpx
 import numpy as np
+
+from .costs import Ledger
 
 URL = "https://api.openai.com/v1/embeddings"
 MODEL = "text-embedding-3-small"
@@ -31,15 +32,9 @@ class Embedder:
 
     def __init__(self, folder: Path, transport: httpx.BaseTransport | None = None) -> None:
         self._folder = folder
-        self._costs = folder / "costs.jsonl"
+        self.ledger = Ledger(folder / "costs.jsonl", LIMIT_USD)
         self._http = httpx.Client(timeout=TIMEOUT_S, transport=transport)
         self._lock = threading.Lock()
-
-    @property
-    def spent_usd(self) -> float:
-        if not self._costs.exists():
-            return 0.0
-        return sum(json.loads(line)["usd"] for line in self._costs.read_text().splitlines())
 
     def known(self, texts: list[str]) -> bool:
         """Whether every text was embedded before, so that asking again costs nothing."""
@@ -49,10 +44,6 @@ class Embedder:
         """One unit vector per text."""
         with self._lock:
             missing = [text for text in dict.fromkeys(texts) if not self._path(text).exists()]
-            # A token is at least one byte, so this is more than the texts can cost.
-            most = sum(len(text.encode()) for text in missing) * USD_PER_TOKEN
-            if self.spent_usd + most > LIMIT_USD:
-                raise EmbeddingError(f"this could pass the limit of ${LIMIT_USD:.2f} for embeddings")
             for batch in _batches(missing):
                 for text, vector in zip(batch, self._ask(batch), strict=True):
                     np.save(self._path(text), vector)
@@ -60,6 +51,19 @@ class Embedder:
         return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
 
     def _ask(self, texts: list[str]) -> np.ndarray:
+        # A token is at least one byte, so this is more than the texts can cost.
+        most = sum(len(text.encode()) for text in texts) * USD_PER_TOKEN
+        self.ledger.hold(most)
+        tokens = 0
+        try:
+            answer = self._request(texts)
+            tokens = answer["usage"]["total_tokens"]
+        finally:
+            self.ledger.settle(most, MODEL, tokens * USD_PER_TOKEN)
+        rows = sorted(answer["data"], key=lambda row: row["index"])
+        return np.array([row["embedding"] for row in rows], dtype=np.float32)
+
+    def _request(self, texts: list[str]) -> dict:
         key = os.environ.get("OPENAI_API_KEY")
         if not key:
             raise EmbeddingError("OPENAI_API_KEY is not set. Set it, and start the app again")
@@ -71,13 +75,7 @@ class Embedder:
             raise EmbeddingError(f"OpenAI cannot be reached: {error}") from error
         if response.is_error:
             raise EmbeddingError(f"OpenAI refused: {_complaint(response)}")
-        answer = response.json()
-        self._folder.mkdir(parents=True, exist_ok=True)
-        tokens = answer["usage"]["total_tokens"]
-        with self._costs.open("a") as costs:
-            costs.write(json.dumps({"model": MODEL, "tokens": tokens, "usd": tokens * USD_PER_TOKEN}) + "\n")
-        rows = sorted(answer["data"], key=lambda row: row["index"])
-        return np.array([row["embedding"] for row in rows], dtype=np.float32)
+        return response.json()
 
     def _path(self, text: str) -> Path:
         return self._folder / f"{hashlib.sha256(f'{MODEL}\n{text}'.encode()).hexdigest()}.npy"

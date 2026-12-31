@@ -59,9 +59,9 @@ async function download(model, act) {
 
 // Ask the server how its models are, and keep asking while one is on its way.
 export async function refresh() {
-  const { models, judge } = await get("state");
+  const { models, judges } = await get("state");
   if (!models.some((model) => model.key === state.model)) state.model = models[0].key;
-  set({ models, judge });
+  set({ models, judges });
   clearTimeout(downloads);
   if (models.some((model) => model.downloading)) downloads = setTimeout(refresh, 1000);
 }

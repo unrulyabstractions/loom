@@ -1,6 +1,6 @@
 // What the page knows. Everything the person set last is remembered in this browser.
 
-const KEPT = ["model", "exact", "settings", "plain", "system", "view", "colour", "markers", "unit", "shown", "tab", "wholeReplies"];
+const KEPT = ["model", "exact", "settings", "plain", "system", "view", "colour", "markers", "unit", "shown", "tab", "wholeReplies", "judgedBy"];
 const remembered = JSON.parse(localStorage.getItem("trees") ?? "{}");
 
 export const state = {
@@ -16,9 +16,10 @@ export const state = {
   shown: "chance",
   tab: "here",
   wholeReplies: true,
+  judgedBy: "claude", // or "mac"
   ...remembered,
   models: [],
-  judge: null,
+  judges: {},
   chat: null,
   readings: new Map(), // how a model read each message of the chat, by the message's key
   spot: null, // the place in the tree that the panel speaks of

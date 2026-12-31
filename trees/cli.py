@@ -6,6 +6,7 @@ import webbrowser
 from pathlib import Path
 
 from .checkpoints import read_catalogue
+from .claude import ClaudeJudge
 from .embeddings import Embedder
 from .engine import Engine
 from .server import HOST, App, make_server
@@ -25,6 +26,7 @@ def main() -> None:
         catalogue,
         Engine(catalogue),
         Embedder(args.saved / "embeddings"),
+        ClaudeJudge(args.saved / "claude"),
         prompts=Store(args.saved / "prompts", prompt_summary),
         chats=Store(args.saved / "chats", chat_summary),
     )

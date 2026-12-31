@@ -86,7 +86,8 @@ async function work(act, isLoadOnly = false) {
   } finally {
     if (state.run === running) set({ run: null });
   }
-  if (running.hasGrown) judge(); // on this computer, and only when the chat has questions
+  // Only the judge on this computer starts by itself. Claude costs money and gets the texts, so it waits for a click.
+  if (running.hasGrown && state.judgedBy === "mac") judge();
   return !running.isStopped;
 }
 
