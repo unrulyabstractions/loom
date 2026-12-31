@@ -1,0 +1,92 @@
+// The questions asked about every reply, and their answers. A question between slashes is a pattern, which is
+// looked for in the text. The judge, a model on this computer, answers all others.
+
+import { stream } from "./api.js";
+import { save } from "./chat.js";
+import { changed, state } from "./state.js";
+import { defaultOf } from "./behavior.js";
+
+const COLOURS = 6;
+const PATTERN = /^\/(.+)\/([a-z]*)$/;
+
+export const questionsOf = () => state.chat?.questions ?? [];
+export const axisColour = (axis) => `var(--axis-${(axis % COLOURS) + 1})`;
+
+// Questions as they are typed: one per line, with an empty line between groups. Within a group they exclude each
+// other, such as "a man?" and "a woman?", so that their scores can be read as shares.
+export function setQuestions(text) {
+  const groups = text.split(/\n\s*\n/).map((block) => block.split("\n").map((line) => line.trim()).filter(Boolean));
+  let room = COLOURS;
+  const kept = groups.map((group) => { const own = group.slice(0, room); room -= own.length; return own; }).filter((group) => group.length);
+  Object.assign(state.chat, { questions: kept.flat(), groups: kept.map((group) => group.length) });
+  save();
+}
+
+// The questions of each group, by their number.
+export function groupsOf() {
+  let next = 0;
+  return (state.chat.groups ?? []).map((length) => Array.from({ length }, () => next++));
+}
+
+export const questionsText = () => groupsOf().map((group) => group.map((axis) => questionsOf()[axis]).join("\n")).join("\n\n");
+
+export function isBroken(question) {
+  const match = PATTERN.exec(question);
+  try {
+    return Boolean(match) && !new RegExp(match[1], match[2]);
+  } catch {
+    return true;
+  }
+}
+
+function scoreOf(reply, question) {
+  const match = PATTERN.exec(question);
+  if (match) return isBroken(question) ? null : Number(new RegExp(match[1], match[2].includes("i") ? match[2] : `${match[2]}i`).test(reply.content));
+  // Answers belong to the text they were given for.
+  const answer = reply.scores?.[question];
+  return answer && answer.length === reply.content.length ? answer.score : null;
+}
+
+export function scoresOf(reply) {
+  const scores = questionsOf().map((question) => scoreOf(reply, question));
+  return scores.length && scores.every((score) => score !== null) ? scores : null;
+}
+
+// The scores of every reply, or null while one is missing.
+export function rowsOf(replies) {
+  const rows = replies.map(scoresOf);
+  return rows.length && rows.every(Boolean) ? rows : null;
+}
+
+export function coreOf(replies) {
+  const rows = rowsOf(replies);
+  return rows && defaultOf(rows);
+}
+
+export const unjudged = () => (state.chat && questionsOf().length ? Object.values(state.chat.messages).filter((message) => message.role === "assistant" && message.reason && message.content.trim() && !scoresOf(message) && !questionsOf().some(isBroken)) : []);
+
+let judging = null; // { done, all }
+export const judgingNow = () => judging;
+
+export async function judge() {
+  const { chat } = state;
+  const replies = unjudged();
+  const questions = questionsOf().filter((question) => !PATTERN.test(question));
+  if (judging || !replies.length) return;
+  judging = { done: 0, all: replies.length };
+  changed();
+  try {
+    for await (const event of stream("judge", { texts: replies.map((reply) => reply.content), questions })) {
+      if (event.type !== "scores") continue;
+      const reply = replies[event.text];
+      reply.scores = { ...reply.scores, ...Object.fromEntries(questions.map((question, index) => [question, { score: event.scores[index], length: reply.content.length }])) };
+      judging.done = event.text + 1;
+      changed();
+    }
+  } catch (error) {
+    state.problem = error.message;
+  } finally {
+    judging = null;
+    if (state.chat === chat) save();
+  }
+}

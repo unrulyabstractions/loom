@@ -1,0 +1,40 @@
+# The checkpoints that the app offers. Stages are listed in the order they were trained.
+# `bits` are the precisions a checkpoint can run at, the published one first. Fewer bits are made on the fly.
+# `size` is what a download needs, in bytes. A stage without a chat template borrows that of the last stage.
+
+judge = { model = "apertus-1.5-8b/charter", bits = 4 }
+
+[[families]]
+key = "olmo-3-7b"
+name = "Olmo 3 7B"
+bits = [16, 4]
+size = 14_600_000_000
+stages = [
+  { key = "base", name = "Base", repo = "allenai/Olmo-3-1025-7B", revision = "a81bae42db3975be1671e27b9c9a56da1a9f980f" },
+  { key = "sft", name = "SFT", repo = "allenai/Olmo-3-7B-Instruct-SFT", revision = "e1452fc572d51966ff4aaeb25118b891eb93e549" },
+  { key = "dpo", name = "DPO", repo = "allenai/Olmo-3-7B-Instruct-DPO", revision = "b33130b7de49f0c2553b5c2b3bc8409ff3e627d1" },
+  { key = "rl", name = "RL", repo = "allenai/Olmo-3-7B-Instruct", revision = "6e5971d9eba42665f5bd5a0fcf047f299ce1dccc" },
+]
+
+[[families]]
+key = "apertus-1.5-8b"
+name = "Apertus 1.5 8B"
+bits = [16, 4]
+size = 17_500_000_000
+stages = [
+  { key = "base", name = "Base", repo = "swiss-ai/Apertus-v1.5-8B-base", revision = "1e28c426548b1853c11e9dbd386e27accbdad19f" },
+  { key = "sft", name = "SFT", repo = "swiss-ai/Apertus-v1.5-8B-SFT", revision = "8311b0f70cf6dcc55b63f6b80527e00bd43e9916" },
+  { key = "rl", name = "RL", repo = "swiss-ai/Apertus-v1.5-8B-RL", revision = "334c0e54e93c13973185e6e675a5f484f9ca2117" },
+  { key = "dpo", name = "DPO", repo = "swiss-ai/Apertus-v1.5-8B-DPO", revision = "66739afc2484110a1cc55cf20c99b91af22ee846" },
+  { key = "charter", name = "Charter", repo = "swiss-ai/Apertus-v1.5-8B", revision = "1519de0ae7f3d114879291810a58259966f64c99" },
+]
+
+[[families]]
+key = "olmo-3.1-32b"
+name = "Olmo 3.1 32B"
+bits = [4]
+size = 18_133_000_000
+stages = [
+  { key = "base", name = "Base", repo = "mlx-community/Olmo-3-1125-32B-4bit", revision = "0a58743af717bde26201f6b043a29dcced8175c8" },
+  { key = "rl", name = "RL", repo = "mlx-community/Olmo-3.1-32B-Instruct-4bit", revision = "35263d2b442f19233866beb8fc04712c050da419" },
+]

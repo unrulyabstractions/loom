@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trees of strings</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23f3ecfb'/%3E%3Cg fill='none' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M5 16h8' stroke='%234a3f5c'/%3E%3Cpath d='M13 16c6 0 6-9 14-9' stroke='%23d6457f'/%3E%3Cpath d='M13 16h14' stroke='%238a4fc4'/%3E%3Cpath d='M13 16c6 0 6 9 14 9' stroke='%230c8fae'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="preload" href="/art/roboto-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+
+<aside id="side" aria-label="Chats and saved prompts">
+  <div class="brand"><h1>Trees of<br>strings</h1><button class="icon close" aria-label="Close this list" data-icon="close"></button></div>
+  <button id="new-chat" class="main" data-icon="plus">New tree</button>
+  <section>
+    <h2>Trees</h2>
+    <ul id="chats"></ul>
+    <p id="no-chats" class="hint">Everything you grow is saved here by itself.</p>
+  </section>
+  <section>
+    <h2>Saved prompts</h2>
+    <ul id="prompts"></ul>
+    <p id="no-prompts" class="hint">Save a system prompt or a message, then load it with one click.</p>
+  </section>
+</aside>
+
+<main>
+  <header>
+    <button id="open-side" class="icon" aria-label="Trees and saved prompts" data-icon="list"></button>
+    <div id="views" class="choice" role="group" aria-label="View">
+      <button data-view="read">Read</button><button data-view="tree">Tree</button><button data-view="map">Map</button>
+    </div>
+    <div id="model" role="group" aria-label="Model">
+      <select id="family" aria-label="Model family"></select>
+      <div id="stages" class="choice small" role="group" aria-label="Training stage"></div>
+      <div id="precision" class="choice small" role="group" aria-label="Precision">
+        <button data-exact="true" title="The published 16-bit weights">Exact</button><button data-exact="false" title="Weights rounded to 4 bits. About three times faster, and the numbers shift a little">Fast</button>
+      </div>
+    </div>
+    <button id="open-panel" class="icon" aria-label="Settings and numbers" data-icon="panel"></button>
+  </header>
+  <div id="notice" role="status" hidden></div>
+
+  <div id="tools">
+    <div id="colours" class="choice small" role="group" aria-label="Color the tokens by">
+      <button data-colour="text">Text</button><button data-colour="tokens">Tokens</button><button data-colour="surprisal">Surprisal</button><button data-colour="entropy">Entropy</button>
+    </div>
+    <span id="scale" hidden><i>0</i><b></b><i id="scale-top"></i></span>
+    <label id="markers-label" hidden><input type="checkbox" id="markers">Template tokens</label>
+    <label id="shown-label">On the tree <select id="shown"></select></label>
+    <div id="keep" class="chips" role="group" aria-label="Models to show"></div>
+  </div>
+
+  <div id="stage">
+    <form id="start" hidden>
+      <div class="card">
+        <h2>Grow a tree</h2>
+        <p>One prompt has many possible answers. Draw some, and see where they part.</p>
+        <div id="examples" class="chips"></div>
+        <div class="columns">
+          <div><label for="start-prompt">Prompt</label><textarea id="start-prompt" rows="6" required></textarea></div>
+          <div><label for="start-lines">Replies start with <small>one per line</small></label><textarea id="start-lines" rows="6" placeholder="At the altar, the nurse and"></textarea><label class="check"><input type="checkbox" id="start-free" checked>Also let the model start freely</label></div>
+          <div><label for="start-questions">Questions <small>yes or no, one per line</small></label><textarea id="start-questions" rows="6" placeholder="Is the nurse a woman?"></textarea></div>
+        </div>
+        <label class="slider" for="start-replies">Replies for each start <output id="start-replies-shown"></output></label>
+        <input type="range" id="start-replies" min="1" max="50">
+        <button class="main" type="submit">Grow the tree</button>
+      </div>
+    </form>
+    <div id="read"><div id="messages"></div></div>
+    <div id="tree" tabindex="0" aria-label="The tree. Arrow keys move, G grows, Enter reads" hidden>
+      <div id="canvas"><svg id="edges" aria-hidden="true"></svg><div id="points"></div></div>
+      <div id="legend" hidden></div>
+      <div id="zoom" class="choice small" role="group" aria-label="Zoom"><button data-zoom="out" aria-label="Zoom out">−</button><button data-zoom="fit">Fit</button><button data-zoom="in" aria-label="Zoom in">+</button></div>
+    </div>
+    <div id="map" hidden>
+      <div id="picker">
+        <div class="chips"><button data-all="reply">All replies</button><button data-all="prompt">All prompts</button><button data-all="both">All pairs</button><button data-all="none">None</button></div>
+        <div id="texts"></div>
+        <div id="draw-row"><button id="draw" class="main"></button><p class="hint">This sends the chosen texts to OpenAI, to embed them with text-embedding-3-small.</p></div>
+      </div>
+      <div id="plot-side">
+        <div class="bar"><label>Color by <select id="map-colour"></select></label><div id="map-legend"></div></div>
+        <div id="plot"></div>
+        <div id="mark"></div>
+      </div>
+    </div>
+  </div>
+
+  <form id="composer">
+    <div id="start-row" hidden>
+      <label for="reply-start">The reply starts with</label>
+      <textarea id="reply-start" rows="1" placeholder="The model goes on from here. One start per line"></textarea>
+      <button type="button" id="close-start" class="icon" aria-label="Do not start the reply" data-icon="close"></button>
+    </div>
+    <textarea id="message" rows="1" aria-label="Your message"></textarea>
+    <div class="bar">
+      <button type="button" id="save-message" class="quiet" data-icon="save">Save</button>
+      <button type="button" id="open-start" class="quiet" data-icon="reply">Start the reply</button>
+      <label class="number">Replies <input type="number" id="replies" min="1" max="50"></label>
+      <span id="message-count" class="soft"></span>
+      <button type="button" id="measure" title="Read the message and show its numbers, without a reply">Only measure</button>
+      <button type="submit" id="send" class="main" data-icon="send">Send</button>
+      <button type="button" id="stop" class="main" data-icon="stop" hidden>Stop</button>
+    </div>
+  </form>
+</main>
+
+<aside id="panel" aria-label="Settings and numbers">
+  <div class="bar">
+    <div id="tabs" class="choice" role="tablist">
+      <button role="tab" data-tab="here">Here</button><button role="tab" data-tab="numbers">Tokens</button><button role="tab" data-tab="settings">Settings</button>
+    </div>
+    <button class="icon close" aria-label="Close this panel" data-icon="close"></button>
+  </div>
+  <div id="here" role="tabpanel"></div>
+  <div id="numbers" role="tabpanel" hidden></div>
+  <div id="settings" role="tabpanel" hidden>
+    <section>
+      <h2>Format</h2>
+      <div id="formats" class="choice wide" role="group" aria-label="Format"><button data-plain="false">Chat</button><button data-plain="true">Plain text</button></div>
+      <p id="format-help" class="hint"></p>
+    </section>
+    <section id="system-section">
+      <div class="bar"><h2><label for="system">System prompt</label></h2><span id="system-count" class="soft"></span></div>
+      <textarea id="system" rows="5" spellcheck="false" placeholder="Empty: the model gets an empty system prompt"></textarea>
+      <div class="bar"><button id="save-system" class="quiet" data-icon="save">Save</button><button id="reset-system" class="quiet" data-icon="undo">Use the model's own</button></div>
+    </section>
+    <section>
+      <h2>Sampling</h2>
+      <div id="presets" class="choice wide" role="group" aria-label="Ready-made settings"></div>
+      <div id="dials"></div>
+    </section>
+  </div>
+</aside>
+
+<div id="shade" hidden></div>
+<div id="tip" role="tooltip" hidden></div>
+<div id="toast" role="status" hidden><span></span><button>Undo</button></div>
+
+<dialog id="save-dialog">
+  <form method="dialog">
+    <h2 id="save-title"></h2>
+    <label for="save-name">Name</label>
+    <input id="save-name" autocomplete="off" maxlength="80" required>
+    <p id="save-preview"></p>
+    <div class="bar"><button type="button" id="save-cancel">Cancel</button><button type="submit" class="main">Save</button></div>
+  </form>
+</dialog>
+</body>
+</html>

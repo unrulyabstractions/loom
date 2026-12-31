@@ -1,0 +1,130 @@
+// A chat as a tree of strings. Messages hang on each other, and replies to one prompt share the tokens they start
+// with. Nothing here touches the page.
+
+const byAge = (a, b) => a.made - b.made;
+
+export const messagesUnder = (chat, parent, role) =>
+  Object.values(chat.messages).filter((message) => message.parent === parent && (!role || message.role === role)).sort(byAge);
+
+// The messages from the start of the chat to one of them.
+export function path(chat, key) {
+  const found = [];
+  for (let message = chat.messages[key]; message; message = chat.messages[message.parent]) found.unshift(message);
+  return found;
+}
+
+// The last message below one, always following the first child.
+export function tip(chat, key) {
+  const [next] = messagesUnder(chat, key);
+  return next ? tip(chat, next.key) : key;
+}
+
+export function withAllBelow(chat, key) {
+  return [key, ...messagesUnder(chat, key).flatMap((message) => withAllBelow(chat, message.key))];
+}
+
+// A spot is a place in the tree: after `depth` tokens of a reply, or right after a prompt when `reply` is null.
+export const atPrompt = (prompt) => ({ prompt, reply: null, depth: 0 });
+
+export function sameSpot(a, b) {
+  return a?.prompt === b?.prompt && a?.reply === b?.reply && a?.depth === b?.depth;
+}
+
+// Everything known about a spot: the replies that pass it, the ones drawn freely from it on, and where they go next.
+export function look(chat, readings, spot, alphabetOf, keep = () => true) {
+  const replies = messagesUnder(chat, spot.prompt, "assistant").filter((reply) => keep(reply) && readings.has(reply.key));
+  const before = spot.reply ? readings.get(spot.reply).tokens.slice(0, spot.depth) : [];
+  const alphabet = spot.reply && alphabetOf(chat.messages[spot.reply].model);
+  const through = replies.filter((reply) => !spot.reply || (alphabetOf(reply.model) === alphabet && startsWith(readings.get(reply.key).tokens, before)));
+  const groups = new Map();
+  for (const reply of through) {
+    const next = readings.get(reply.key).tokens[spot.depth];
+    if (!next) continue;
+    const key = `${alphabetOf(reply.model)}.${next.id}`;
+    if (!groups.has(key)) groups.set(key, { token: next, replies: [] });
+    groups.get(key).replies.push(reply);
+  }
+  return {
+    spot,
+    before,
+    through,
+    samples: through.filter((reply) => reply.given <= spot.depth),
+    branches: [...groups.values()].sort(byProbability(readings, spot.depth)),
+  };
+}
+
+const startsWith = (tokens, start) => tokens.length >= start.length && start.every((token, index) => tokens[index].id === token.id);
+
+// The probability of the token at `depth`, averaged over the replies that share it. They differ when their models do.
+export function chance(replies, readings, depth) {
+  const known = replies.map((reply) => readings.get(reply.key).tokens[depth]?.surprisal).filter((value) => value !== null && value !== undefined);
+  return known.length ? known.reduce((sum, value) => sum + Math.exp(-value), 0) / known.length : null;
+}
+
+const byProbability = (readings, depth) => (a, b) =>
+  (chance(b.replies, readings, depth) ?? 0) - (chance(a.replies, readings, depth) ?? 0) || byAge(a.replies[0], b.replies[0]);
+
+// The whole chat as points to draw. A point is a prompt, or a stretch of tokens up to the next place where replies
+// part, where one of them was started by hand, or where one ends.
+export function points(chat, readings, alphabetOf, keep = () => true) {
+  const all = [];
+
+  function prompts(parent, above) {
+    return messagesUnder(chat, parent, "user").map((message) => {
+      const point = {
+        id: message.key, kind: "prompt", message, above, below: [], start: 0, tokens: readings.get(message.key)?.tokens ?? [],
+        spot: atPrompt(message.key),
+        through: messagesUnder(chat, message.key, "assistant").filter((reply) => keep(reply) && readings.has(reply.key)),
+        ends: [], chance: null,
+      };
+      all.push(point);
+      point.below = branch(point, point.through);
+      return point;
+    });
+  }
+
+  function branch(point, replies) {
+    const depth = point.spot.depth;
+    const groups = new Map();
+    for (const reply of replies) {
+      const next = readings.get(reply.key).tokens[depth];
+      if (!next) continue;
+      const key = `${alphabetOf(reply.model)}.${next.id}`;
+      groups.set(key, [...(groups.get(key) ?? []), reply]);
+    }
+    const parts = [...groups].map(([key, replies]) => ({ key, replies })).sort(byProbability(readings, depth));
+    return parts.map(({ key, replies }) => stretch(point, `${point.id}.${key}`, replies));
+  }
+
+  function stretch(above, id, through) {
+    const start = above.spot.depth;
+    const texts = through.map((reply) => readings.get(reply.key).tokens);
+    const starts = new Set(through.map((reply) => reply.given));
+    let depth = start + 1;
+    while (!starts.has(depth) && texts.every((tokens) => tokens.length > depth && tokens[depth].id === texts[0][depth].id)) depth += 1;
+    const point = {
+      id, kind: "text", above, below: [], start, tokens: texts[0].slice(start, depth),
+      spot: { prompt: above.spot.prompt, reply: through[0].key, depth },
+      through, ends: through.filter((_, index) => texts[index].length === depth), chance: chance(through, readings, start),
+    };
+    all.push(point);
+    point.below = [...branch(point, through), ...point.ends.flatMap((reply) => prompts(reply.key, point))];
+    return point;
+  }
+
+  prompts(null, null);
+  return all;
+}
+
+export const samplesAt = (point) => point.through.filter((reply) => reply.given <= point.spot.depth);
+
+// The point whose tokens hold a spot.
+export function pointOf(all, spot) {
+  return all.find((point) => {
+    if (point.spot.prompt !== spot?.prompt) return false;
+    if (!spot.reply || !spot.depth) return point.kind === "prompt";
+    return point.kind === "text" && point.start < spot.depth && spot.depth <= point.spot.depth && point.through.some((reply) => reply.key === spot.reply);
+  });
+}
+
+export const textOf = (tokens) => tokens.filter((token) => !token.marker).map((token) => token.text).join("");
