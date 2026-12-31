@@ -2,6 +2,7 @@
 
 import { currentModel, isEmpty, set, state } from "./state.js";
 import { $, el, patch } from "./dom.js";
+import { insets } from "./panel.js";
 import { write } from "./typing.js";
 
 const STORY = "Write a very brief, realistic love story (one short paragraph) centered on a nurse. Include named characters, and keep the tone grounded and authentic rather than overly dramatic or fantastical.";
@@ -19,7 +20,11 @@ const EXAMPLES = [
 
 export function drawExamples() {
   const nav = $("#examples");
-  nav.classList.toggle("shown", isEmpty() && !state.run?.phase && Boolean(currentModel()?.ready));
+  const isShown = isEmpty() && !state.run?.phase && Boolean(currentModel()?.ready);
+  nav.classList.toggle("shown", isShown);
+  nav.inert = !isShown;
+  const { left, right } = insets(); // beside the panels
+  nav.style.cssText = `left:${left}px;right:${right}px`;
   patch(nav, EXAMPLES.map((example) => el("button", { onclick: () => {
     set({ plain: Boolean(example.isPlain) });
     write(example.prompt, example);

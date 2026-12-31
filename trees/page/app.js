@@ -1,7 +1,7 @@
 // Ties the parts of the page together. Each draws itself from the state, once per change.
 
 import { drawBoard, watchBoard } from "./board.js";
-import { newChat, saveWaiting } from "./chat.js";
+import { reopenChat, saveWaiting } from "./chat.js";
 import { drawDock } from "./dock.js";
 import { $ } from "./dom.js";
 import { drawExamples } from "./examples.js";
@@ -37,8 +37,9 @@ document.addEventListener("keydown", (event) => {
 document.addEventListener("saved", refreshLibrary);
 addEventListener("pagehide", saveWaiting);
 
-await newChat();
+await refresh();
+await reopenChat();
 for (const draw of [drawBoard, drawDock, drawNotice, drawExamples]) onChange(draw);
 for (const watch of [watchTips, watchToast, watchBoard, watchTyping, watchPanels, watchStrands]) watch();
-await Promise.all([refresh(), refreshLibrary()]);
+await refreshLibrary();
 if (currentModel().ready && !state.run) preload();

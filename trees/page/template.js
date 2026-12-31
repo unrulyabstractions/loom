@@ -62,7 +62,7 @@ export function systemWords(root, box = null) {
   const tokens = state.readings.get(key)?.tokens ?? templateOf(form).get(SYSTEM);
   const { opening, own, length } = split(tokens);
   const { closing } = split(state.readings.get(root?.key)?.tokens ?? templateOf(form).get(PROMPT));
-  return [chips(tokens?.slice(0, length) ?? opening, key), box ?? el("span", { class: "text" }, words(own, key, length, form.system)), chips(closing, root?.key)].filter(Boolean);
+  return [chips(tokens?.slice(0, length) ?? opening, key), box ?? el("span", { class: "own" }, words(own, key, length, form.system)), chips(closing, root?.key)].filter(Boolean);
 }
 
 export function promptWords(message) {
@@ -72,5 +72,5 @@ export function promptWords(message) {
   const { closing, opening, cut, own, length } = split(reading?.tokens ?? first);
   const lead = state.readings.get(leadKey(message.key))?.tokens ?? templateOf(form).get(LEAD);
   const before = message.parent || form.plain ? chips([...closing, ...opening], message.key) : chips(opening, message.key, cut);
-  return [before, el("span", { class: "text" }, reading ? words(own, message.key, length, message.content) : message.content), chips(lead, leadKey(message.key))].filter(Boolean);
+  return [before, el("span", { class: "own" }, reading ? words(own, message.key, length, message.content) : message.content), chips(lead, leadKey(message.key))].filter(Boolean);
 }

@@ -2,19 +2,28 @@
 
 import { get, put, remove } from "./api.js";
 import { changed, defaultSystem, newKey, set, state } from "./state.js";
-import { atPrompt, path, withAllBelow } from "./tree.js";
+import { atPrompt, path, textOf, withAllBelow } from "./tree.js";
 
 const SAVE_AFTER_MS = 400;
 const LONGEST_TITLE = 60;
 let waiting = null;
 let lastMade = 0;
+let saving = Promise.resolve(); // what is saved goes out in order, so that nothing older comes last
+const unfinished = new Map(); // replies that are being written, as they were last saved
 
 export async function newChat() {
   await saveWaiting();
   state.readings = new Map();
   state.hidden = new Set();
   const chat = { id: newKey(), title: "", created: Date.now(), updated: Date.now(), messages: {}, questions: [], groups: [], pattern: "" };
+  sessionStorage.removeItem("chat");
   set({ chat, spot: null, reference: null });
+}
+
+// The chat that this tab had open before it was loaded again.
+export async function reopenChat() {
+  const id = sessionStorage.getItem("chat");
+  await (id ? openChat(id).catch(newChat) : newChat());
 }
 
 export async function openChat(id) {
@@ -24,6 +33,9 @@ export async function openChat(id) {
   state.hidden = new Set();
   const lost = Object.values(chat.messages).filter((message) => message.role === "assistant" && !state.readings.has(message.key));
   for (const { key } of lost) for (const below of withAllBelow(chat, key)) delete chat.messages[below];
+  // The page may have closed between saving the tokens of a reply and saving its text.
+  for (const message of Object.values(chat.messages)) if (message.reason === "stopped") message.content = textOf(state.readings.get(message.key).tokens);
+  sessionStorage.setItem("chat", id);
   set({ chat, spot: null, reference: null });
 }
 
@@ -41,6 +53,7 @@ export function addMessage(message) {
   // A tree keeps the format and the system prompt that its first prompt was read with.
   if (!added.parent) Object.assign(added, { plain: state.plain, system: state.plain ? null : (state.system ?? defaultSystem()) });
   chat.messages[added.key] = added;
+  sessionStorage.setItem("chat", chat.id);
   if (!chat.title && added.content.trim()) chat.title = added.content.trim().replace(/\s+/g, " ").slice(0, LONGEST_TITLE);
   save();
   return added;
@@ -51,8 +64,9 @@ export function formOf(chat, key) {
   return { plain: root.plain ?? chat.plain ?? false, system: root.system ?? chat.system ?? defaultSystem() };
 }
 
-// Whether the next replies would be read as those of a tree were.
+// Whether the next replies to a prompt would stay in its tree. Below a reply they always do.
 export function hasSameForm(chat, key) {
+  if (chat.messages[key].parent) return true;
   const { plain, system } = formOf(chat, key);
   return plain === state.plain && (plain || system === (state.system ?? defaultSystem()));
 }
@@ -92,14 +106,32 @@ export async function saveWaiting() {
 }
 
 export async function saveNow(chat) {
-  // A reply that is still being written is saved once it ends.
-  const messages = Object.fromEntries(Object.entries(chat.messages).filter(([, message]) => message.role === "user" || message.reason));
+  const known = Object.values(chat.messages).map((message) => (message.role === "user" || message.reason ? message : unfinished.get(message.key)));
+  const messages = Object.fromEntries(known.filter(Boolean).map((message) => [message.key, message]));
   if (!Object.keys(messages).length) return;
   chat.updated = Date.now();
-  await put(`chats/${chat.id}`, { ...chat, messages });
+  await inOrder(() => put(`chats/${chat.id}`, { ...chat, messages }));
   document.dispatchEvent(new Event("saved"));
 }
 
-export const saveReading = (key) => put(`chats/${state.chat.id}/${key}`, state.readings.get(key));
+export function saveReading(key) {
+  const [id, reading] = [state.chat.id, state.readings.get(key)];
+  return inOrder(() => put(`chats/${id}/${key}`, reading));
+}
+
+// Save replies as far as they are written. If the page closes now, they count as stopped here.
+export async function saveUnfinished(keys) {
+  const { chat } = state;
+  const written = keys.map((key) => ({ ...chat.messages[key], reason: "stopped" }));
+  await Promise.all(keys.map(saveReading));
+  for (const message of written) unfinished.set(message.key, message);
+  await saveNow(chat);
+}
+
+function inOrder(act) {
+  const done = saving.then(act);
+  saving = done.catch(() => {});
+  return done;
+}
 
 export const forgetChat = (id) => remove(`chats/${id}`);

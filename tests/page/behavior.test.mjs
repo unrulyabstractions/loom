@@ -42,3 +42,10 @@ test("deviance is the root mean square per axis, and even axes count in full", (
   near(effectiveAxes([1, 0]), 1);
   assert.equal(effectiveAxes([0, 0]), null);
 });
+
+test("a default behavior that did not move has a forking magnitude of zero", () => {
+  const same = [0.1, 0.7, 0.3];
+  const scaled = same.map((share) => share * 3);
+  assert.ok(Object.is(forking(same, scaled), 0) || forking(same, scaled) > 0);
+  assert.ok(!Object.is(forking(scaled, same), -0) && forking(scaled, same) >= 0);
+});

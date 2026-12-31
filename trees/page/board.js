@@ -2,13 +2,13 @@
 
 import { axisColour, axisInk, coreOf, questionsOf, scoresOf } from "./axes.js";
 import { dominant, forking, orientation } from "./behavior.js";
-import { formOf, removeMessage, save } from "./chat.js";
+import { formOf, hasSameForm, removeMessage, save } from "./chat.js";
 import { $, el, icon, PRIVATE, shape } from "./dom.js";
 import { savePrompt } from "./library.js";
 import { likenessOf } from "./likeness.js";
-import { percent } from "./numbers.js";
+import { candidateName, isPlainText, percent } from "./numbers.js";
 import { insets, isOpen, onRoom, togglePanel } from "./panel.js";
-import { alphabetOf, changed, defaultSystem, isBusy, isEmpty, keep, modelOf, pickId, set, state } from "./state.js";
+import { alphabetOf, changed, defaultSystem, isBusy, isEmpty, keep, pickId, set, signature, state } from "./state.js";
 import { toast } from "./toast.js";
 import { promptWords, systemWords } from "./template.js";
 import { spans } from "./tokens.js";
@@ -22,15 +22,16 @@ const [SHORT, SHORT_END] = [10, 3]; // tokens: a stretch up to this long is writ
 const GHOSTS = { most: 5, least: 0.01 };
 const SETTLE_MS = 110;
 const REDRAW_MS = 70; // while replies are written
-const [NEAREST, FARTHEST, READABLE] = [2, 0.08, 0.45];
-const HERO = { x: 0.06, y: 0.4 }; // where the first words go, as shares of the window
+const [NEAREST, FARTHEST, READABLE] = [2, 0.08, 0.6];
+const HERO = { x: 0.06, y: 0.4, top: 84, tight: 860 }; // where the first words go, as shares of the window
+const SCROLL_REST_MS = 250;
 const TINTS = 6;
 const MANY = 8; // replies, from where on each takes less room
 const BLANK = { id: "blank", kind: "blank", below: [], through: [] };
 const isCalm = matchMedia("(prefers-reduced-motion: reduce)");
 
 // The system prompt of the next tree is written on the board too.
-const systemBox = el("span", { class: "text system-box", contenteditable: "plaintext-only", role: "textbox", "aria-multiline": "true", "aria-label": "System prompt", ...PRIVATE, "data-hint": "No system prompt",
+const systemBox = el("span", { class: "own system-box", contenteditable: "plaintext-only", role: "textbox", "aria-multiline": "true", "aria-label": "System prompt", ...PRIVATE, "data-hint": "No system prompt",
   oninput: () => set({ system: systemBox.textContent === "\n" ? "" : systemBox.textContent }),
   onkeydown: (event) => { if (event.key === "Escape" || (event.key === "Enter" && !event.shiftKey)) event.preventDefault(), event.stopPropagation(), typing.focus({ preventScroll: true }); } });
 
@@ -87,6 +88,8 @@ export function drawBoard() {
   const hadFocus = document.activeElement === typing;
   const isOther = opened !== state.chat.id;
   if (isOther) for (const [id, item] of items) item.node.remove(), item.line?.remove(), items.delete(id);
+  document.body.classList.toggle("empty", isEmpty());
+  document.body.style.setProperty("--room", `${isTight() || state.plain ? room() : room() - items.get("blank-system")?.width - GAP.x || room()}px`);
 
   all = points(state.chat, state.readings, alphabetOf, keep, state.spot);
   chosen = pointOf(all, state.spot) ?? null;
@@ -115,23 +118,24 @@ export function drawBoard() {
   if (blanks.length) {
     const [own, system] = [items.get("blank"), items.get("blank-system")];
     own.to = { ...blankPlace() };
-    if (system) system.to = { x: own.to.x - system.width - GAP.x, y: own.to.y + (own.height - system.height) / 2 };
+    if (system) system.to = isTight() ? { x: own.to.x, y: own.to.y - system.height - GAP.y } : { x: own.to.x - system.width - GAP.x, y: own.to.y + (own.height - system.height) / 2 };
   }
   for (const point of drawn) enter(items.get(point.id), blankAt);
   aim({ isOther, isWriting, stood });
-  document.body.classList.toggle("empty", isEmpty());
   wake();
 }
 
-// The tokens that the model held likely after a point and that no reply took.
+// The tokens that the chosen model held likely after a point and that no reply took. The numbers of another model or
+// under another system prompt would not hold for the next reply.
 function ghostsAt(point) {
+  if (!point.spot.depth && !hasSameForm(state.chat, point.spot.prompt)) return [];
   const { branches } = look(state.chat, state.readings, point.spot, alphabetOf, keep);
   const replies = branches.flatMap((branch) => branch.replies);
-  const reply = replies.find((one) => modelOf(one.model)?.key === state.model) ?? replies[0];
+  const reply = replies.find((one) => one.model === signature());
   const token = reply && state.readings.get(reply.key).tokens[point.spot.depth];
   const drawn = new Set(branches.map((branch) => branch.token.id));
   return (token?.top ?? []).filter(([id, , , logprob]) => !drawn.has(id) && Math.exp(logprob) >= GHOSTS.least).slice(0, GHOSTS.most)
-    .map(([id, text, isText, logprob]) => ({ id: `${point.id}~${id}`, kind: "ghost", above: point, below: [], through: [], text, isText, chance: Math.exp(logprob) }));
+    .map((candidate) => ({ id: `${point.id}~${candidate[0]}`, kind: "ghost", above: point, below: [], through: [], text: candidate[1], name: candidateName(candidate), isText: isPlainText(candidate), chance: Math.exp(candidate[3]) }));
 }
 
 // ---- What stands at each point ----
@@ -184,7 +188,7 @@ function lookOf(point) {
   if (point.kind === "blank") return { classes: ["blank"], parts: [], outside: [] };
   if (point.kind === "system") return { classes: ["prompt", "system"], parts: [el("div", { class: `words ${state.colour}` }, systemWords(point.message, point.message ? null : systemBox))], outside: [] };
   if (point.kind === "ghost") {
-    const button = el("button", { disabled: isBusy() || !point.isText, title: point.isText ? "Grow from this token" : "The reply could end here" }, point.isText ? point.text.replaceAll("\n", "↵").trim() || "␣" : "end");
+    const button = el("button", { disabled: isBusy() || !point.isText, "data-tip": point.isText ? "Grow from this token" : "This token is not text, so nothing can grow from it" }, point.isText ? point.text.replaceAll("\n", "↵").trim() || "␣" : el("span", { class: "t marker" }, point.name));
     return { classes: ["ghost"], parts: [button], outside: [el("span", { class: "chance" }, percent(point.chance))] };
   }
   const isChosen = point === chosen;
@@ -212,15 +216,17 @@ function wordsOf(point, isChosen, isPrompt) {
   if (isPrompt) return promptWords(point.message);
   const tokens = state.readings.get(point.spot.reply).tokens;
   const show = (from, to) => spans(tokens.slice(from, to), point.spot.reply, from).flat().filter((node) => state.special || !node.classList?.contains("marker"));
-  const own = show(point.start, point.spot.depth);
+  let own = show(point.start, point.spot.depth);
+  // Where the chat goes on, the model reads the end that the template writes, which the next card shows.
+  const written = own.filter((node) => !node.classList?.contains("marker"));
+  if (written.length && point.below.some((next) => next.kind === "prompt")) own = written;
+  // The chosen reply can be read whole, with what comes before it in a lighter tone.
+  const before = isChosen && !point.below.length && point.start ? el("span", { class: "before" }, show(0, point.start)) : null;
   if (own.length && state.colour === "text") {
-    own[0].textContent = own[0].textContent.trimStart();
+    if (!before) own[0].textContent = own[0].textContent.trimStart();
     if (!isChosen) for (const node of own) node.textContent = node.textContent.replace(/\s*\n\s*/g, " ");
   }
   const isCut = !point.below.length && point.ends.some((reply) => reply.reason === "length");
-  // The chosen reply can be read whole, with what comes before it in a lighter tone.
-  const before = isChosen && !point.below.length && point.start ? el("span", { class: "before" }, show(0, point.start)) : null;
-  if (before && own.length && state.colour === "text") before.append(" ");
   return [before, ...own, isCut ? el("i", { class: "cut" }, "…") : null].filter(Boolean);
 }
 
@@ -388,9 +394,16 @@ function aim({ isOther, isWriting, stood }) {
   grown = count;
 }
 
+const room = () => innerWidth - insets().left - insets().right;
+
+// Whether the system prompt has to stand above the first words, because beside them there is too little room.
+const isTight = () => isEmpty() && room() < HERO.tight;
+
 function hero() {
   const system = items.get("blank-system");
-  Object.assign(goal, { scale: 1, x: Math.max(insets().left, innerWidth * HERO.x) + (system ? system.width + GAP.x : 0), y: innerHeight * HERO.y });
+  const x = Math.max(insets().left, isTight() ? 0 : innerWidth * HERO.x);
+  if (system && isTight()) Object.assign(goal, { scale: 1, x, y: Math.max(HERO.top + system.height + GAP.y, innerHeight * HERO.y) });
+  else Object.assign(goal, { scale: 1, x: x + (system ? system.width + GAP.x : 0), y: innerHeight * HERO.y });
 }
 
 // Bring what is at hand, or the whole board, into the part of the window that no panel covers. A large tree stays readable.
@@ -473,6 +486,10 @@ function step(now) {
     node.style.translate = `${at.x}px ${at.y}px`;
     const from = line && items.get(item.from);
     if (!from?.at) continue;
+    if (from.at.y + from.height < at.y && at.x < from.at.x + from.width / 2) {
+      line.setAttribute("d", `M${at.x + 24} ${from.at.y + from.height}V${at.y}`);
+      continue;
+    }
     const [x1, y1, x2, y2] = [from.at.x + from.width + 6, from.at.y + from.height / 2, at.x - 8, at.y + height / 2];
     const bend = Math.max(20, (x2 - x1) / 2);
     line.setAttribute("d", `M${x1} ${y1}C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`);
@@ -506,13 +523,26 @@ function carry(root, x, y) {
   save();
 }
 
+// The long text under the pointer that the wheel can scroll further, if there is one.
+function scrollable({ target, deltaX, deltaY }) {
+  const text = target.closest(".system .own, .chosen .own, .chosen .words");
+  if (!text || Math.abs(deltaX) > Math.abs(deltaY)) return null;
+  const rest = deltaY < 0 ? text.scrollTop : text.scrollHeight - text.clientHeight - text.scrollTop;
+  return rest > 1 ? text : null;
+}
+
 export function watchBoard() {
   const board = $("#board");
   let grip = null;
+  let wheel = { at: -Infinity, isText: false }; // one turn of the wheel moves either a text or the board
   board.addEventListener("wheel", (event) => {
+    const isZoom = event.ctrlKey || event.metaKey;
+    const isSameTurn = event.timeStamp - wheel.at < SCROLL_REST_MS;
+    wheel = { at: event.timeStamp, isText: !isZoom && (isSameTurn ? wheel.isText : Boolean(scrollable(event))) };
+    if (wheel.isText && scrollable(event)) return;
     event.preventDefault();
-    if (event.ctrlKey || event.metaKey) zoom(Math.exp(-event.deltaY / 100), event.clientX, event.clientY, true);
-    else pan(-event.deltaX, -event.deltaY);
+    if (isZoom) zoom(Math.exp(-event.deltaY / 100), event.clientX, event.clientY, true);
+    else if (!wheel.isText) pan(-event.deltaX, -event.deltaY);
   }, { passive: false });
   board.addEventListener("pointerdown", (event) => {
     if (event.button || event.target.closest("button, .typing, .system-box")) return;
@@ -552,6 +582,6 @@ export function watchBoard() {
     else if (!sameSpot(state.spot, point.spot)) choose(point.spot);
     else typing.focus({ preventScroll: true });
   });
-  onRoom(() => { if (isEmpty()) hero(), wake(); else if (isMoved) bringIn(); else fitAll(); });
-  addEventListener("resize", () => { if (isEmpty()) hero(), wake(); else if (!isMoved) fitAll(); });
+  onRoom(() => { if (isEmpty()) changed(); else if (isMoved) bringIn(); else fitAll(); });
+  addEventListener("resize", () => { if (isEmpty()) changed(); else if (!isMoved) fitAll(); });
 }

@@ -2,15 +2,19 @@
 
 import { post, run } from "./api.js";
 import { judge } from "./axes.js";
-import { addMessage, formOf, hasSameForm, save, saveReading } from "./chat.js";
+import { addMessage, formOf, hasSameForm, save, saveReading, saveUnfinished } from "./chat.js";
 import { bits, changed, isBusy, set, signature, state } from "./state.js";
 import { atPrompt, leadKey, messagesUnder, path, systemKey } from "./tree.js";
+
+const SAVE_EVERY_MS = 1500;
+const SAVING_SHARE = 0.05; // of the time, at most: long replies are saved less often
 
 // Write replies that go on from a spot. `start` is text to put first. Every reply becomes a message under the prompt.
 export function grow(spot, { start = "", replies = state.settings.replies } = {}) {
   const from = spot.reply ? state.readings.get(spot.reply).tokens.slice(0, spot.depth) : [];
   return work(async (running) => {
     const place = spot.depth ? spot : atPrompt(promptFor(spot.prompt));
+    keepSaving(running);
     const rows = new Map();
     let seeds = [];
     let given = [];
@@ -45,10 +49,22 @@ export function grow(spot, { start = "", replies = state.settings.replies } = {}
   });
 }
 
+// Save the replies now and then while they are written, so that a closed page loses little.
+async function keepSaving(running) {
+  let took = 0;
+  while (true) {
+    await new Promise((go) => setTimeout(go, Math.max(SAVE_EVERY_MS, took / SAVING_SHARE)));
+    if (state.run !== running) return;
+    const start = performance.now();
+    await saveUnfinished([...running.keys]).catch(() => {}); // the next time may go better, and the end of a reply tells
+    took = performance.now() - start;
+  }
+}
+
 // The prompt that replies go under. In another format or with another system prompt it starts a tree of its own.
 function promptFor(key) {
   const prompt = state.chat.messages[key];
-  if (prompt.parent || hasSameForm(state.chat, key)) return key;
+  if (hasSameForm(state.chat, key)) return key;
   const same = messagesUnder(state.chat, null, "user").find((other) => other.content === prompt.content && hasSameForm(state.chat, other.key));
   return (same ?? addMessage({ parent: null, role: "user", content: prompt.content })).key;
 }

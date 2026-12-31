@@ -20,7 +20,8 @@ export function effectiveAxes(core) {
 export function forking(after, before) {
   const [now, then] = [profile(after), profile(before)];
   if (!now || !then) return null;
-  return now.reduce((sum, share, axis) => sum + (share ? share * Math.log(share / then[axis]) : 0), 0);
+  const moved = now.reduce((sum, share, axis) => sum + (share ? share * Math.log(share / then[axis]) : 0), 0);
+  return Math.max(0, moved); // rounding can leave it just below
 }
 
 export function summary(rows) {

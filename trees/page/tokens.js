@@ -1,9 +1,10 @@
 // Tokens on the page: coloured by what the model made of them, with a tip on hover while they are.
 
 import { $, el } from "./dom.js";
-import { DARKEST, decimal, name, percent } from "./numbers.js";
+import { candidateName, DARKEST, decimal, name, percent } from "./numbers.js";
 import { state } from "./state.js";
 
+const OTHERS = 4; // likely tokens that the tip names beside the one that came
 const STRONGEST = 62; // percent of the full colour, so that the text on it stays easy to read
 
 // The tokens of a message as elements that know their place. `from` is the index of the first one.
@@ -33,8 +34,9 @@ export function tokenAt(node) {
 }
 
 // What the model made of one token, written into the tip.
-export function tipOf(token) {
+export function tipOf(token, isReply = false) {
   const known = token.surprisal !== null;
+  const others = known ? (token.top ?? []).filter(([id]) => id !== token.id).slice(0, OTHERS) : [];
   const row = (label, value) => el("span", {}, el("small", {}, label), value);
   $("#tip").replaceChildren(el("b", {}, name(token) || "∅"), ...[
     known ? row("probability", percent(Math.exp(-token.surprisal))) : null,
@@ -42,7 +44,8 @@ export function tipOf(token) {
     known ? row("surprise", `${decimal(token.surprisal, state.unit)} ${state.unit}`) : null,
     known ? row("entropy", `${decimal(token.entropy, state.unit)} ${state.unit}`) : null,
     row("id", token.id),
-    token.marker || token.given ? row("written by", token.marker ? "the template" : "you") : null,
+    token.marker || token.given ? row("written by", token.given ? "you" : isReply ? "the model" : "the template") : null,
+    others.length ? el("div", { class: "others" }, others.map((other) => row(candidateName(other), percent(Math.exp(other[3]))))) : null,
   ].filter(Boolean));
 }
 
@@ -59,7 +62,7 @@ export function watchTips() {
     }
     const token = node && state.colour !== "text" && tokenAt(node);
     if (!token) return showTip(null);
-    tipOf(token);
+    tipOf(token, state.chat.messages[node.dataset.key]?.role === "assistant");
     showTip(node.getClientRects()[0] ?? node.getBoundingClientRect());
   });
   document.addEventListener("pointerdown", (event) => { pressed = event.target.closest?.(".t, [data-tip]") ?? null; showTip(null); });

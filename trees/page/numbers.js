@@ -39,6 +39,11 @@ export const visible = (text) => text.replaceAll(" ", "·").replaceAll("\n", "�
 
 export const name = (token) => (token.bytes ? `⟨${token.bytes}⟩` : visible(token.text));
 
+// A token that could have come next is [id, text or bytes, whether it is text, log probability].
+const isBytes = ([, text, isText]) => !isText && /^[0-9a-f]{2}( [0-9a-f]{2})*$/.test(text);
+export const isPlainText = ([, text, isText]) => isText && !/^<\|.+\|>$/.test(text);
+export const candidateName = (candidate) => (isBytes(candidate) ? `⟨${candidate[1]}⟩` : visible(candidate[1]));
+
 // Rows of { label, reading }, as a table with one line per token.
 export function csv(parts) {
   const quote = (value) => (/[",\n\r]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value);
