@@ -14,7 +14,8 @@ const unfinished = new Map(); // replies that are being written, as they were la
 export async function newChat() {
   await saveWaiting();
   state.readings = new Map();
-  const chat = { id: newKey(), title: "", created: Date.now(), updated: Date.now(), messages: {}, questions: [], groups: [], pattern: "" };
+  const { questions = [], groups = [] } = state.chat ?? {}; // the next tree is asked the same
+  const chat = { id: newKey(), title: "", created: Date.now(), updated: Date.now(), messages: {}, questions, groups, pattern: "" };
   sessionStorage.removeItem("chat");
   set({ chat, spot: null, reference: null });
 }

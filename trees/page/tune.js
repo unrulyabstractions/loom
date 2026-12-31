@@ -58,6 +58,8 @@ export function useModel({ model: signed, plain, system }) {
 export async function refresh() {
   const { models, judges } = await get("state");
   if (!models.some((model) => model.key === state.model)) state.model = models[0].key;
+  // The page is newer than the server that still runs.
+  if (!Array.isArray(judges)) return set({ models, problem: "The app has changed. Stop it in the terminal and start it again" });
   set({ models, judges });
   clearTimeout(downloads);
   if (models.some((model) => model.downloading)) downloads = setTimeout(refresh, 1000);

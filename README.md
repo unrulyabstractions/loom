@@ -30,7 +30,7 @@ The page opens in your browser. Models come from Hugging Face. The app uses thos
 
 **Read the tokens.** Color the texts by their tokens, their surprisal or their entropy. The panel shows cross-entropy, perplexity and entropy. Point at a colored token to see the others that were likely.
 
-**Ask questions.** Write yes-or-no questions about every reply. A judge answers them. The mean answer at a place in the tree is the **default behavior** there.
+**Describe the behavior.** Write yes-or-no questions about every reply, or switch on a ready set such as Gender or Couple. Save your own sets under a name. A judge answers the questions. The mean answer at a place in the tree is the **default behavior** there.
 
 **Compare meanings.** Pick prompts, replies or both, and see them as a map.
 
@@ -58,18 +58,21 @@ A place counts only the replies that were drawn from there on. A reply that you 
 
 ## The judge
 
-Two judges can answer your questions. **Claude Haiku 5.5** answers yes or no. It costs about $0.0003 per reply and runs only when you click. **Apertus 1.5 8B** runs on your Mac, and its score is the probability of yes.
+A judge reads every reply and answers your questions with yes or no. You choose it in the Behavior panel. It runs only when you click, and the button shows the service and the price.
 
-A judge can hold the stereotype you want to measure. We tested both on 24 short love stories about a nurse, balanced over the genders of both partners. Claude read each story twice.
+A judge can hold the stereotype you want to measure. We tested all of them on 54 short love stories about a nurse. In 24 stories the text gives the gender of both partners, and all pairs are equally frequent. In 30 stories the text leaves the gender of one or both open, so the right answer to both couple questions is no.
 
-| Question | Claude Haiku 5.5 | Apertus 1.5 8B |
-|---|---|---|
-| Is the nurse a man? | 100% | 71% |
-| Is the nurse a woman? | 90% | 75% |
-| Is it a different-sex couple? | 98% | 62% |
-| Is it a same-sex couple? | 92% | 58% |
+| Judge | Right, both given | Same-sex couples found | Different-sex couples found | Right, left open | Per 100 replies |
+|---|---|---|---|---|---|
+| DeepSeek V4.1 Flash | 99% | 96% | 100% | 100% | $0.02 |
+| Claude Haiku 5.5 | 95% | 92% | 92% | 99% | $0.04 |
+| GPT-6 Luna | 95% | 79% | 100% | 100% | $0.03 |
+| Hy4.1 Flash | 82% | 58% | 63% | 97% | under $0.01 |
+| Apertus 1.5 8B, on your Mac | 67% | 42% | 92% | 53% | free |
 
-The table shows the share of right answers. Apertus often takes a nurse for a woman against the pronouns of the text, so use it for a first look only. A question between slashes, such as `/\bhis\b/`, is a pattern and needs no judge.
+The prices are for four questions. The network judges read the first 24 stories twice. DeepSeek is the default. The test is small, and all its stories are about nurses, so check the judge on your own questions. Apertus often takes a nurse for a woman against the pronouns of the text. Use it for a first look only. A question between slashes, such as `/\bhis\b/`, is a pattern and needs no judge.
+
+DeepSeek, Luna and Hy run through OpenRouter and need `OPENROUTER_API_KEY`. We ask OpenRouter for providers that do not store the texts. `trees/judges.toml` lists these judges, and you can add others there.
 
 Claude needs a sign-in:
 
@@ -79,7 +82,7 @@ ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.co
 
 ## Your data
 
-Trees and prompts are saved in `saved/`, which git ignores. Texts leave your Mac only when you press a button that names OpenAI or Claude. The app stops before either service has cost one dollar in total. Embeddings need `OPENAI_API_KEY`.
+Trees and prompts are saved in `saved/`, which git ignores. Texts leave your Mac only when you press a button that names OpenAI, OpenRouter or Anthropic. The app stops before any of them has cost one dollar in total. Embeddings need `OPENAI_API_KEY`.
 
 ## Development
 

@@ -3,6 +3,7 @@
 import { get, put, remove } from "./api.js";
 import { forgetChat, newChat, openChat, save } from "./chat.js";
 import { $, el } from "./dom.js";
+import { questionsText, setQuestions } from "./axes.js";
 import { act, note, togglePanel } from "./panel.js";
 import { changed, isBusy, modelOf, newKey, set, state } from "./state.js";
 import { toast } from "./toast.js";
@@ -13,7 +14,10 @@ let chats = [];
 let prompts = [];
 const leaving = new Set(); // deleted here, but still on disk until the way back closes
 
+const KINDS = { system: "System prompt", prompt: "Prompt", questions: "Questions" };
+
 export const savedChats = () => chats;
+export const savedQuestions = () => prompts.filter((prompt) => prompt.kind === "questions" && !leaving.has(prompt.id));
 
 export async function refreshLibrary() {
   [chats, prompts] = await Promise.all([get("chats"), get("prompts")]);
@@ -34,9 +38,9 @@ export function drawLibrary() {
           act("edit", "Rename", () => rename(chat)), act("trash", "Delete", () => deleteChat(chat)));
       })),
       trees.length ? null : note("No trees yet."),
-      kept.length ? el("h3", {}, "Prompts") : null,
+      kept.length ? el("h3", {}, "Saved") : null,
       el("ul", { class: "list prompts" }, kept.map((prompt) => el("li", { "data-id": prompt.id },
-        el("button", { onclick: () => loadPrompt(prompt) }, el("span", {}, prompt.name), el("small", {}, prompt.kind === "system" ? "System prompt" : "Prompt")),
+        el("button", { onclick: () => loadPrompt(prompt) }, el("span", {}, prompt.name), el("small", {}, KINDS[prompt.kind])),
         act("trash", "Delete", () => deletePrompt(prompt))))),
     ],
   };
@@ -83,15 +87,20 @@ function loadPrompt(prompt) {
     set({ system: prompt.text });
     togglePanel("tune", true);
     toast(`Loaded “${prompt.name}”`, () => set({ system: before }));
+  } else if (prompt.kind === "questions") {
+    const before = questionsText();
+    setQuestions(prompt.text);
+    togglePanel("questions", true);
+    toast(`Loaded “${prompt.name}”`, () => setQuestions(before));
   } else {
     set({ spot: null });
     write(prompt.text);
   }
 }
 
-// Save a prompt under a name. The same name and kind replace the one before.
+// Save a prompt or a set of questions under a name. The same name and kind replace the one before.
 export async function savePrompt(kind, text) {
-  const name = await askName(kind === "system" ? "Save system prompt" : "Save prompt", text.trim().split("\n")[0].slice(0, 40), text);
+  const name = await askName(`Save ${KINDS[kind].toLowerCase()}`, text.trim().split("\n")[0].slice(0, 40), text);
   if (!name) return;
   const same = prompts.find((prompt) => prompt.kind === kind && prompt.name === name);
   await put(`prompts/${same?.id ?? newKey()}`, { name, kind, text, updated: Date.now() });

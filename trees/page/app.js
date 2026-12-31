@@ -21,7 +21,7 @@ import { preload, stop } from "./write.js";
 
 addPanel("models", { title: "Model", side: "dock", draw: drawModels });
 addPanel("library", { title: "Trees", side: "left", draw: drawLibrary });
-addPanel("questions", { title: "Questions", side: "left", draw: drawQuestions });
+addPanel("questions", { title: "Behavior", side: "left", draw: drawQuestions });
 addPanel("read", { title: "Read", side: "right", draw: drawRead });
 addPanel("measures", { title: "Measures", side: "right", draw: drawMeasures });
 addPanel("map", { title: "Map", side: "right", draw: drawMap });

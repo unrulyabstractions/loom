@@ -12,7 +12,7 @@ import { send, typing } from "./typing.js";
 import { stop } from "./write.js";
 
 const MOST_REPLIES = 50;
-const PANELS = { read: "Read", questions: "Questions", measures: "Measures", map: "Map" };
+const PANELS = { read: "Read", questions: "Behavior", measures: "Measures", map: "Map" };
 
 const opener = (name, label, more = "") => el("button", { class: `icon ${more}`, "data-panel": name, "aria-pressed": isOpen(name), "aria-label": label, "data-tip": label, onclick: () => togglePanel(name) }, icon(name));
 

@@ -13,10 +13,10 @@ from urllib.parse import unquote, urlsplit
 import numpy as np
 
 from .checkpoints import Catalogue, Checkpoint, Downloads
-from .claude import NAME, ClaudeJudge
 from .diversity import alikeness
 from .embeddings import MODEL, Embedder, project
 from .engine import Engine, Questions, Request, Run
+from .judging import PaidJudge
 from .sampling import Settings
 from .store import Store
 from .weights import Spelling
@@ -34,14 +34,14 @@ class App:
         catalogue: Catalogue,
         engine: Engine,
         embedder: Embedder,
-        claude: ClaudeJudge,
+        judges: dict[str, PaidJudge],
         prompts: Store,
         chats: Store,
     ) -> None:
         self.models = catalogue.checkpoints
         self.engine = engine
         self.embedder = embedder
-        self.claude = claude
+        self.judges = judges
         self.downloads = Downloads()
         self.stores = {"prompts": prompts, "chats": chats}
         self._judge = catalogue.judge
@@ -51,8 +51,17 @@ class App:
         return {
             "loaded": self.engine.loaded,
             "models": [self._describe(model) for model in self.models.values()],
-            "judges": {"mac": f"{self._judge.family} {self._judge.stage}", "claude": NAME},
+            "judges": [*(_offer(key, judge) for key, judge in self.judges.items()), self._own_judge()],
             "embedder": MODEL,
+        }
+
+    def _own_judge(self) -> dict:
+        return {
+            "key": "mac",
+            "name": f"{self._judge.family} {self._judge.stage}",
+            "service": None,
+            "input": 0,
+            "output": 0,
         }
 
     def _describe(self, model: Checkpoint) -> dict:
@@ -122,9 +131,9 @@ class App:
         )
 
     def judge(self, body: dict) -> Iterator[dict]:
-        """Every question about every text, answered by Claude or by the model on this Mac."""
-        if body["by"] == "claude":
-            return self.claude.ask(body["texts"], body["questions"])
+        """Every question about every text, answered by a judge on the network or by the model on this Mac."""
+        if body["by"] != "mac":
+            return self.judges[body["by"]].ask(body["texts"], body["questions"])
         _need(self._judge)
         return self._stream(Questions(tuple(body["texts"]), tuple(body["questions"])))
 
@@ -141,6 +150,13 @@ class App:
     def stop(self) -> None:
         if self._run:
             self._run.stop()
+
+
+def _offer(key: str, judge: PaidJudge) -> dict:
+    """A judge as the page lists it, with its prices in dollars per token."""
+    prices = {"input": judge.usd_per_input_token, "output": judge.usd_per_output_token}
+    answer = {"tokens": judge.tokens_per_question}
+    return {"key": key, "name": judge.name, "service": judge.service} | prices | answer
 
 
 def _need(model: Checkpoint) -> None:

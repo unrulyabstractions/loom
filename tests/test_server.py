@@ -43,7 +43,8 @@ class FakeEngine:
             ]
             return [Token(0, 0, True), *own]
 
-        return SimpleNamespace(tokens=tokens, bytes_of=pieces.__getitem__)
+        more = {"default_system": "", "sampling": {}}
+        return SimpleNamespace(tokens=tokens, bytes_of=pieces.__getitem__, **more)
 
     def submit(self, work):
         self.runs.append(FakeRun(work))
@@ -60,7 +61,10 @@ class NoEmbedder:
         raise AssertionError("a text would have gone to OpenAI")
 
 
-class NoClaude:
+class FakeJudge:
+    name, service = "Haiku", "Anthropic"
+    usd_per_input_token, usd_per_output_token, tokens_per_question = 1e-7, 5e-7, 100
+
     def ask(self, texts, questions):
         yield {"type": "scores", "text": 0, "scores": [1]}
 
@@ -71,7 +75,7 @@ def site(tmp_path, monkeypatch):
     engine = FakeEngine()
     catalogue = Catalogue({MODEL.key: MODEL}, {MODEL.key: MODEL}, MODEL, 4)
     stores = Store(tmp_path / "prompts", prompt_summary), Store(tmp_path / "chats", chat_summary)
-    server = make_server(App(catalogue, engine, NoEmbedder(), NoClaude(), *stores), 0)
+    server = make_server(App(catalogue, engine, NoEmbedder(), {"claude": FakeJudge()}, *stores), 0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
 
@@ -120,6 +124,15 @@ def test_the_tokens_of_a_prompt_come_without_a_run(site):
     assert [(t["text"], t["message"], t["marker"]) for t in json.loads(answer)["tokens"]] == [
         ("<start>", 0, True),
         ("Hi", 0, False),
+    ]
+
+
+def test_the_judges_are_listed_with_their_prices(site):
+    ask, _ = site
+    listed = json.loads(ask("GET", "/api/state")[1])["judges"]
+    assert [(judge["key"], judge["service"], judge["output"]) for judge in listed] == [
+        ("claude", "Anthropic", 5e-7),
+        ("mac", None, 0),
     ]
 
 

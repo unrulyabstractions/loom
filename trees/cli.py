@@ -9,6 +9,7 @@ from .checkpoints import read_catalogue
 from .claude import ClaudeJudge
 from .embeddings import Embedder
 from .engine import Engine
+from .openrouter import read_judges
 from .server import HOST, App, make_server
 from .store import Store, chat_summary, prompt_summary
 
@@ -26,7 +27,7 @@ def main() -> None:
         catalogue,
         Engine(catalogue),
         Embedder(args.saved / "embeddings"),
-        ClaudeJudge(args.saved / "claude"),
+        read_judges(args.saved / "openrouter") | {"claude": ClaudeJudge(args.saved / "claude")},
         prompts=Store(args.saved / "prompts", prompt_summary),
         chats=Store(args.saved / "chats", chat_summary),
     )

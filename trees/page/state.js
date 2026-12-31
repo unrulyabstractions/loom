@@ -1,6 +1,6 @@
 // What the page knows. What the person set last is remembered in this browser.
 
-const KEPT = ["model", "exact", "settings", "plain", "system", "colour", "special", "unit", "wholeReplies", "judgedBy", "kinds"];
+const KEPT = ["model", "exact", "settings", "plain", "system", "colour", "special", "unit", "wholeReplies", "judge", "kinds"];
 const remembered = JSON.parse(localStorage.getItem("board") ?? "{}");
 
 export const state = {
@@ -13,11 +13,11 @@ export const state = {
   special: true, // whether the special tokens are shown, as the model reads and writes them
   unit: "nats",
   wholeReplies: true,
-  judgedBy: "claude", // or "mac"
+  judge: "deepseek/deepseek-v4.1-flash-1017", // the key of the judge that answers the questions
   kinds: ["reply"], // what the map embeds: "reply", "prompt", "both"
   ...remembered,
   models: [],
-  judges: {},
+  judges: [], // { key, name, service, input, output, tokens }, with dollars per token and tokens per answer. The one on this Mac has no service
   chat: null,
   readings: new Map(), // how a model read each message of the chat, by the message's key
   spot: null, // the chosen place in the tree

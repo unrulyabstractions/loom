@@ -1,12 +1,12 @@
 // The questions asked about every reply, and their answers. A question between slashes is a pattern, which is
-// looked for in the text. A judge answers all others: Claude, or a model on this computer.
+// looked for in the text. A judge answers all others.
 
 import { stream } from "./api.js";
-import { save, saveNow } from "./chat.js";
+import { formOf, save, saveNow } from "./chat.js";
 import { changed, state } from "./state.js";
 import { defaultOf } from "./behavior.js";
 
-const COLOURS = 6;
+const COLOURS = 6; // and the most questions
 const PATTERN = /^\/(.+)\/([a-z]*)$/;
 
 export const questionsOf = () => state.chat?.questions ?? [];
@@ -16,12 +16,15 @@ export const axisInk = (axis) => `var(--axis-ink-${(axis % COLOURS) + 1})`; // d
 // Questions as they are typed: one per line, with an empty line between groups. Within a group they exclude each
 // other, such as "a man?" and "a woman?", so that their scores can be read as shares.
 export function setQuestions(text) {
-  const groups = text.split(/\n\s*\n/).map((block) => block.split("\n").map((line) => line.trim()).filter(Boolean));
+  const groups = partsOf(text).map((block) => block.split("\n").map((line) => line.trim()).filter(Boolean));
   let room = COLOURS;
   const kept = groups.map((group) => { const own = group.slice(0, room); room -= own.length; return own; }).filter((group) => group.length);
   Object.assign(state.chat, { questions: kept.flat(), groups: kept.map((group) => group.length) });
   save();
 }
+
+// The groups of a text, each as one text.
+export const partsOf = (text) => text.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
 
 // The questions of each group, by their number.
 export function groupsOf() {
@@ -55,7 +58,7 @@ function scoreOf(reply, question) {
   const match = PATTERN.exec(question);
   if (match) return isBroken(question) ? null : Number(new RegExp(match[1], match[2].includes("i") ? match[2] : `${match[2]}i`).test(reply.content));
   // Answers belong to the judge that gave them, and to the text they were given for.
-  const answer = reply.scores?.[state.judgedBy]?.[question];
+  const answer = reply.scores?.[state.judge]?.[question];
   return answer && answer.length === reply.content.length ? answer.score : null;
 }
 
@@ -77,24 +80,30 @@ export function coreOf(replies) {
 
 export const unjudged = () => (state.chat && questionsOf().length ? Object.values(state.chat.messages).filter((message) => message.role === "assistant" && message.reason && message.content.trim() && !scoresOf(message) && !questionsOf().some(isBroken)) : []);
 
+// In plain text, a reply goes on from its prompt, so a judge reads both.
+const whole = (chat, reply) => (formOf(chat, reply.parent).plain ? chat.messages[reply.parent].content : "") + reply.content;
+
 let judging = null; // { done, all }
 export const judgingNow = () => judging;
 
-// What Claude takes for these replies, in dollars. Most of it is the words it quotes for each question.
-export function costOfJudging(replies) {
+export const judgeOf = () => state.judges.find((one) => one.key === state.judge);
+
+// About what a judge takes for these replies, in dollars. Most of it is what it thinks and quotes for each question.
+export function costOfJudging({ input, output, tokens }, replies) {
   const letters = replies.reduce((sum, reply) => sum + reply.content.length, 0);
-  return (letters / 3 + 600 * replies.length) * 0.1e-6 + (60 + 120 * questionsOf().length) * replies.length * 0.5e-6;
+  const asked = questionsOf().filter((question) => !PATTERN.test(question)).length;
+  return (letters / 3 + 600 * replies.length) * input + tokens * asked * replies.length * output;
 }
 
 export async function judge() {
-  const { chat, judgedBy: by } = state;
+  const { chat, judge: by } = state;
   const replies = unjudged();
   const questions = questionsOf().filter((question) => !PATTERN.test(question));
   if (judging || !replies.length) return;
   judging = { done: 0, all: replies.length };
   changed();
   try {
-    for await (const event of stream("judge", { by, texts: replies.map((reply) => reply.content), questions })) {
+    for await (const event of stream("judge", { by, texts: replies.map((reply) => whole(chat, reply)), questions })) {
       if (event.type !== "scores") continue;
       const reply = replies[event.text];
       const answers = questions.map((question, index) => [question, { score: event.scores[index], length: reply.content.length }]);

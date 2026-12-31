@@ -4,8 +4,9 @@ import anthropic
 import httpx2
 import pytest
 
-from trees.claude import ClaudeJudge, JudgeError
+from trees.claude import ClaudeJudge
 from trees.costs import Ledger, LimitError
+from trees.judging import JudgeError
 
 
 def judge_with(tmp_path, answer, retries=0):

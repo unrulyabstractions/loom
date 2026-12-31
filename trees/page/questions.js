@@ -1,18 +1,20 @@
-// The questions, as the legend of the board. Each has a colour, and is written in place.
+// What to find out about every reply: yes-or-no questions, in sets that can be saved, and the judge that answers.
+// Each question has a colour, which is the legend of the board.
 
-import { axisColour, coreOf, costOfJudging, groupsOf, isBroken, judge, judgingNow, questionsOf, setQuestions, unjudged } from "./axes.js";
-import { el, PRIVATE } from "./dom.js";
-import { act, note, pills } from "./panel.js";
+import { axisColour, coreOf, costOfJudging, groupsOf, isBroken, judge, judgeOf, judgingNow, partsOf, questionsOf, questionsText, setQuestions, unjudged } from "./axes.js";
+import { el, icon, PRIVATE } from "./dom.js";
+import { savedQuestions, savePrompt } from "./library.js";
+import { act, note } from "./panel.js";
 import { set, state } from "./state.js";
 import { placeToMeasure } from "./board.js";
+import { toast } from "./toast.js";
 import { look } from "./tree.js";
 
 const MOST = 6;
-const JUDGES = { claude: "Claude", mac: "This Mac" };
-const TIPS = {
-  claude: (name) => `${name}. A click sends the replies to Anthropic. The app stops at $1 in total`,
-  mac: (name) => `${name}. Free and private, but it leans on stereotypes itself`,
-};
+const SETS = [
+  { name: "Gender", text: "Is the main character a man?\nIs the main character a woman?" },
+  { name: "Couple", text: "Does the text depict a different-sex couple?\nDoes the text depict a same-sex couple?" },
+];
 
 export function drawQuestions() {
   const groups = groupsOf().map((group) => group.map((axis) => questionsOf()[axis]));
@@ -25,7 +27,8 @@ export function drawQuestions() {
   })));
   const isFull = questionsOf().length >= MOST;
   return {
-    body: [rows, isFull ? null : el("div", { class: "question empty", "data-id": "new" }, el("input", {
+    head: questionsOf().length ? act("save", "Save these questions", () => savePrompt("questions", questionsText())) : null,
+    body: [setsBar(), rows, isFull ? null : el("div", { class: "question empty", "data-id": "new" }, el("input", {
       placeholder: questionsOf().length ? "Another question" : "Ask about every reply", "aria-label": "New question", spellcheck: "false",
       "data-tip": "A yes-or-no question for the judge, or /a pattern/ to look for",
       onkeydown: (event) => event.key === "Enter" && !event.isComposing && add(groups, event.target),
@@ -73,12 +76,47 @@ function join(groups, number, index) {
   save(groups);
 }
 
+// Every set is a switch. Several can be on together.
+function setsBar() {
+  const now = partsOf(questionsText());
+  return el("div", { class: "sets", role: "group", "aria-label": "Sets of questions" }, [...SETS, ...savedQuestions()].map(({ id, name, text }) => {
+    const own = partsOf(text);
+    const isOn = own.every((part) => now.includes(part));
+    return el("button", { "data-id": `set-${id ?? name}`, "aria-pressed": isOn, "data-tip": text, onclick: () => (isOn ? setQuestions(now.filter((part) => !own.includes(part)).join("\n\n")) : putIn(name, own, now)) }, name);
+  }));
+}
+
+function putIn(name, own, now) {
+  const all = [...now, ...own.filter((part) => !now.includes(part))];
+  if (all.join("\n").split("\n").length <= MOST) return setQuestions(all.join("\n\n"));
+  setQuestions(own.join("\n\n"));
+  toast(`“${name}” took the place of the others`, () => setQuestions(now.join("\n\n")));
+}
+
+const dollars = (usd) => `$${usd.toFixed(usd < 0.01 ? 4 : 2)}`;
+
+let isChoosing = false;
+
+// The chosen judge. A click shows all of them.
+function judgeList() {
+  const typical = Array(100).fill({ content: " ".repeat(400) });
+  const shown = state.judges.filter((one) => isChoosing || one.key === state.judge);
+  return el("div", { class: `judges${isChoosing ? " open" : ""}`, role: "radiogroup", "aria-label": "Judge" },
+    isChoosing ? el("div", { class: "label" }, el("h3", {}, "Judge"), el("small", {}, "per 100 replies")) : null,
+    shown.map((one) => el("button", { role: "radio", "aria-checked": one.key === state.judge, "data-id": `judge-${one.key}`, "data-tip": isChoosing ? (one.service ? `Gets the replies through ${one.service}, after a click` : "Free and private, but it leans on stereotypes itself") : "Choose another judge",
+      onclick: () => { isChoosing = !isChoosing; set({ judge: one.key }); } },
+      isChoosing ? el("i") : null, el("span", {}, one.name), isChoosing ? el("b", {}, !one.service ? "this Mac" : costOfJudging(one, typical) < 0.01 ? "<$0.01" : dollars(costOfJudging(one, typical))) : icon("open"))));
+}
+
 function judgeBar() {
   const waiting = unjudged();
   const progress = judgingNow();
-  const isClaude = state.judgedBy === "claude";
-  const label = progress ? `${progress.done} of ${progress.all}` : isClaude ? `Ask Claude · $${Math.max(0.0001, costOfJudging(waiting)).toFixed(4)}` : "Judge on this Mac";
-  return el("div", { class: "row" },
-    pills(JUDGES, state.judgedBy, (judgedBy) => set({ judgedBy }), "Judge"),
-    waiting.length || progress ? el("button", { class: "main", disabled: Boolean(progress), "data-tip": TIPS[state.judgedBy](state.judges[state.judgedBy]), onclick: judge }, label) : note(questionsOf().some(isBroken) ? "A pattern cannot be read" : "All judged"));
+  const by = judgeOf();
+  const isEmpty = !Object.values(state.chat.messages).some((message) => message.role === "assistant");
+  const label = () => [`Judge ${waiting.length}`, ...(by.service ? [by.service, dollars(costOfJudging(by, waiting))] : [])].join(" · ");
+  return [judgeList(),
+    progress ? el("button", { class: "main", disabled: true }, `${progress.done} of ${progress.all}`)
+      : questionsOf().some(isBroken) ? note("A pattern cannot be read")
+      : waiting.length && by ? el("button", { class: "main", onclick: judge }, label())
+      : isEmpty || !by ? null : note("All judged")];
 }

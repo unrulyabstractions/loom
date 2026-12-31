@@ -146,8 +146,8 @@ async function work(act, isLoadOnly = false) {
   } finally {
     if (state.run === running) set({ run: null });
   }
-  // Only the judge on this computer starts by itself. Claude costs money and gets the texts, so it waits for a click.
-  if (running.hasGrown && state.judgedBy === "mac") judge();
+  // Only the judge on this computer starts by itself. The others cost money and get the texts, so they wait for a click.
+  if (running.hasGrown && state.judge === "mac") judge();
   return !running.isStopped;
 }
 

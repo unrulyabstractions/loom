@@ -1,0 +1,24 @@
+# Judges on OpenRouter, by the name of their model there. `effort` is how much a judge reasons before it answers.
+# Prices are dollars per million tokens. They are the most that a provider may ask, so a request costs this or less.
+# `tokens_per_question` is about what an answer takes, for the estimate on the page.
+
+["deepseek/deepseek-v4.1-flash-1017"]
+name = "DeepSeek V4.1 Flash"
+effort = "low"
+input = 0.08
+output = 0.30
+tokens_per_question = 110
+
+["tencent/hy4.1-flash"]
+name = "Hy4.1 Flash"
+effort = "none"
+input = 0.06
+output = 0.23
+tokens_per_question = 40
+
+["openai/gpt-6-luna"]
+name = "GPT-6 Luna"
+effort = "medium"
+input = 0.10
+output = 0.50
+tokens_per_question = 110

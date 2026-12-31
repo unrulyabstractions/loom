@@ -41,6 +41,7 @@ const PATHS = {
   close: "M6 6l12 12M18 6L6 18",
   library: "M4 7h16M4 12h16M4 17h10",
   save: "M6 4h12v16l-6-4.5L6 20z",
+  open: "M7 14.5l5-5 5 5",
   stop: "M7 7h10v10H7z",
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
   edit: "M5 19l1-4L16 5l3 3L9 18z",
