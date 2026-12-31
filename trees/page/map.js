@@ -1,142 +1,135 @@
-// Chosen texts as points: close in meaning, close on the map. Places are the first two principal components of
-// their embeddings, so both axes have the same scale.
+// Texts as points: close in meaning, close on the map. Places are the first two principal components of their
+// embeddings, so both axes have the same scale.
 
-import { get, post } from "./api.js";
+import { post } from "./api.js";
+import { axisColour, labelOf, scoresOf } from "./axes.js";
+import { dominant } from "./behavior.js";
+import { bringIn, choose } from "./board.js";
 import { openChat, spotOf } from "./chat.js";
-import { $, $$, el } from "./dom.js";
-import { modelName, modelOf, set, state } from "./state.js";
+import { el, shape } from "./dom.js";
+import { savedChats } from "./library.js";
+import { note, pills } from "./panel.js";
+import { changed, isBusy, modelName, modelOf, set, state } from "./state.js";
+import { showTip } from "./tokens.js";
+import { $ } from "./dom.js";
 
-const KINDS = { prompt: "Prompt", reply: "Reply", both: "Prompt and reply" };
+const KINDS = { reply: "Replies", prompt: "Prompts", both: "Both as one" };
 const SHAPES = { prompt: "M-5-5H5V5H-5Z", reply: "M0-5.6A5.6 5.6 0 1 0 0 5.6 5.6 5.6 0 1 0 0-5.6Z", both: "M0-7.2 7.2 0 0 7.2-7.2 0Z" };
-const COLOURS = { kind: "kind", family: "model family", stage: "training stage" };
-const SVG = "http://www.w3.org/2000/svg";
-let chats = [];
+const COLOURS = { model: "Model", question: "Question", kind: "Kind" };
+const [WIDTH, HEIGHT, EDGE] = [520, 380, 34];
+const USD_PER_LETTER = 0.02 / 1e6 / 4;
 let drawn = null; // { points, places, shares, nearest }
-let drawing = false;
-let colour = "kind";
+let isDrawing = false;
+let colour = "model";
 
-export async function openMap() {
-  chats = await get("chats");
-  drawMap();
-}
-
-const idOf = (chat, text, kind) => `${chat.id}/${text.key}/${kind}`;
-
-// Every picked text that still exists, as { id, kind, text, model, chat, message }.
-function pickedTexts() {
+// The picked texts, or all of this tree while none is picked: { kind, text, chat, message }.
+function wanted() {
+  const chats = [...savedChats().filter((chat) => chat.id !== state.chat.id), { ...state.chat, texts: Object.values(state.chat.messages) }];
+  const isAll = !state.picked.size;
   const found = [];
   for (const chat of chats) {
     const texts = new Map(chat.texts.map((text) => [text.key, text]));
-    for (const text of chat.texts) {
-      for (const kind of Object.keys(KINDS)) {
-        if (!state.picked.has(idOf(chat, text, kind))) continue;
-        const prompt = text.role === "assistant" ? texts.get(text.parent) : null;
-        const content = kind === "both" ? `${prompt?.content ?? ""}${chat.plain ? "" : "\n\n"}${text.content}` : text.content;
-        if (content.trim()) found.push({ id: idOf(chat, text, kind), kind, text: content, model: text.model, chat, message: text });
+    for (const message of chat.texts) {
+      if (isAll ? chat.id !== state.chat.id : !state.picked.has(`${chat.id}/${message.key}`)) continue;
+      const isReply = message.role === "assistant";
+      for (const kind of state.kinds) {
+        if ((kind === "prompt") === isReply) continue;
+        const text = kind === "both" ? `${texts.get(message.parent)?.content ?? ""}${isPlain(chat, texts, message) ? "" : "\n\n"}${message.content}` : message.content;
+        if (text.trim()) found.push({ kind, text, chat: chat.id, message });
       }
     }
   }
   return found;
 }
 
+function isPlain(chat, texts, message) {
+  let root = message;
+  while (texts.has(root.parent)) root = texts.get(root.parent);
+  return root.plain ?? chat.plain ?? false;
+}
+
 export function drawMap() {
-  if (state.view !== "map") return;
-  const isEmpty = !chats.some((chat) => chat.texts.length);
-  $("#texts").replaceChildren(...(isEmpty ? [el("p", { class: "hint" }, "Grow a tree first. Its prompts and replies are then listed here.")] : chats.map(chatBox)));
-  const count = pickedTexts().length;
-  const draw = $("#draw");
-  draw.disabled = count < 2 || drawing;
-  draw.textContent = drawing ? "Embedding …" : count < 2 ? "Pick at least two texts" : `Draw ${count} texts`;
-  const select = $("#map-colour");
-  if (!select.options.length) select.append(...Object.entries(COLOURS).map(([key, name]) => el("option", { value: key }, name)));
-  select.value = colour;
-  drawPlot();
+  const points = wanted();
+  const letters = points.reduce((sum, point) => sum + point.text.length, 0);
+  const picked = state.picked.size;
+  return {
+    body: [
+      el("div", { class: "row" },
+        el("div", { class: "pills", role: "group", "aria-label": "What to place" }, Object.entries(KINDS).map(([kind, label]) => el("button", { "aria-pressed": state.kinds.includes(kind), onclick: () => toggleKind(kind) }, label))),
+        picked ? el("button", { class: "quiet", onclick: () => { state.picked.clear(); changed(); } }, `${picked} picked, clear`) : el("small", { "data-tip": "Pick cards on the board with their round button to place only those" }, "all on this board")),
+      drawn ? plot() : el("div", { class: "blank-map" }, shape("svg", { viewBox: "0 0 24 24" }, shape("path", { d: "M4 4v16h16M9 14.5v.2M12.5 8.5v.2M16 12v.2M17.5 6.5v.2M13 15.5v.2" }))),
+    ],
+    foot: el("div", { class: "row" },
+      drawn ? pills(COLOURS, colour, (key) => { colour = key; changed(); }, "Colour") : null,
+      el("button", { class: "main", disabled: points.length < 2 || isDrawing || isBusy(), "data-tip": "Sends these texts to OpenAI, to embed them with text-embedding-3-small", onclick: () => place(points) },
+        isDrawing ? "Placing …" : `Place ${points.length} · OpenAI · <$${Math.max(0.0001, letters * USD_PER_LETTER * 2).toFixed(4)}`)),
+  };
 }
 
-function chatBox(chat) {
-  const texts = new Map(chat.texts.map((text) => [text.key, text]));
-  const box = (text, kind) => el("label", { title: KINDS[kind] }, el("input", { type: "checkbox", checked: state.picked.has(idOf(chat, text, kind)), onchange: (event) => { toggle(idOf(chat, text, kind), event.target.checked); drawMap(); } }), { prompt: "P", reply: "R", both: "P+R" }[kind]);
-  return el("details", { open: chat.id === state.chat?.id || chat.texts.some((text) => Object.keys(KINDS).some((kind) => state.picked.has(idOf(chat, text, kind)))) }, el("summary", {}, chat.title || "Untitled", el("small", {}, ` ${chat.texts.length} texts`)),
-    [...texts.values()].filter((text) => text.content.trim()).map((text) => el("div", { class: "text" }, el("p", {}, el("b", {}, text.role === "user" ? "Prompt" : modelName(text.model)), ` ${text.content.slice(0, 140)}`), el("span", {}, text.role === "user" ? box(text, "prompt") : [box(text, "reply"), box(text, "both")]))));
+function toggleKind(kind) {
+  const kinds = state.kinds.includes(kind) ? state.kinds.filter((one) => one !== kind) : [...state.kinds, kind];
+  if (kinds.length) set({ kinds });
 }
 
-const toggle = (id, isOn) => (isOn ? state.picked.add(id) : state.picked.delete(id));
-
-function pickAll(kind) {
-  const mine = chats.filter((chat) => chat.id === state.chat?.id && chat.texts.length);
-  const from = mine.length ? mine : chats;
-  state.picked.clear();
-  if (kind !== "none") for (const chat of from) for (const text of chat.texts) if ((text.role === "user") === (kind === "prompt") && text.content.trim()) state.picked.add(idOf(chat, text, kind));
-  drawMap();
-}
-
-async function draw() {
-  const points = pickedTexts();
-  drawing = true;
-  drawMap();
+async function place(points) {
+  isDrawing = true;
+  changed();
   try {
     drawn = { points, ...(await post("map", { texts: points.map((point) => point.text) })) };
-    set({ problem: null });
   } catch (error) {
-    set({ problem: error.message });
+    state.problem = error.message;
   }
-  drawing = false;
-  drawMap();
+  isDrawing = false;
+  changed();
 }
 
-// Every group there could be, so that a colour stays with its group whatever is on the map.
-const allGroups = () => (colour === "kind" ? Object.values(KINDS) : [...new Set(state.models.map((model) => model[colour])), "Prompt"]);
+// The group of a point: its name, and a colour that stays with it whatever else is on the map.
+function groupOf({ kind, message }) {
+  if (colour === "kind") return [{ reply: "Reply", prompt: "Prompt", both: "Prompt and reply" }[kind], axisColour(Object.keys(KINDS).indexOf(kind))];
+  if (message.role === "user") return ["Prompt", "var(--slate)"];
+  if (colour === "model") {
+    const model = modelOf(message.model);
+    const stages = [...new Set(state.models.map((one) => one.stage))];
+    return model ? [modelName(message.model), axisColour(stages.indexOf(model.stage))] : [message.model, "var(--faint)"];
+  }
+  const scores = scoresOf(message);
+  const axis = scores ? dominant(scores) : -1;
+  return axis < 0 ? [scores ? "None" : "Not judged", "var(--faint)"] : [labelOf(axis), axisColour(axis)];
+}
 
-const groupOf = (point) => (colour === "kind" ? KINDS[point.kind] : point.model ? modelOf(point.model)?.[colour] : "Prompt");
-
-function drawPlot() {
-  const plot = $("#plot");
-  if (!drawn) return plot.replaceChildren(el("p", { class: "hint" }, "Pick texts on the left, then draw them. Texts with similar meaning land close together."));
+function plot() {
   const { points, places, shares, nearest } = drawn;
-  const [width, height] = [plot.clientWidth, plot.clientHeight];
   const [xs, ys] = [places.map(([x]) => x), places.map(([, y]) => y)];
   const span = (values) => Math.max(...values) - Math.min(...values) || 1;
   const middle = (values) => (Math.max(...values) + Math.min(...values)) / 2;
-  const scale = Math.min((width - 90) / span(xs), (height - 90) / span(ys));
-  const at = ([x, y]) => [width / 2 + (x - middle(xs)) * scale, height / 2 - (y - middle(ys)) * scale];
-  const present = new Set(points.map(groupOf));
-  const order = allGroups();
-  const groups = order.filter((group) => present.has(group));
-  const paint = (group) => `var(--group-${(order.indexOf(group) % 6) + 1})`;
-  const svg = document.createElementNS(SVG, "svg");
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  const part = (tag, attributes, text) => { const node = document.createElementNS(SVG, tag); for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value); if (text) node.textContent = text; svg.append(node); return node; };
+  const scale = Math.min((WIDTH - 2 * EDGE) / span(xs), (HEIGHT - 2 * EDGE) / span(ys));
+  const at = ([x, y]) => [WIDTH / 2 + (x - middle(xs)) * scale, HEIGHT / 2 - (y - middle(ys)) * scale];
   const [zeroX, zeroY] = at([0, 0]);
-  part("path", { class: "zero", d: `M0 ${zeroY}H${width}M${zeroX} 0V${height}` });
-  part("text", { x: width - 8, y: zeroY - 6, "text-anchor": "end" }, `Component 1, ${(100 * shares[0]).toFixed(0)}% of the variance`);
-  part("text", { x: zeroX + 8, y: 14 }, `Component 2, ${(100 * shares[1]).toFixed(0)}%`);
-  points.forEach((point, index) => {
+  const groups = new Map(points.map(groupOf));
+  const marks = points.map((point, index) => {
     const [x, y] = at(places[index]);
-    const mark = part("path", { d: SHAPES[point.kind], transform: `translate(${x} ${y})`, class: "mark", tabindex: 0, style: `fill:${paint(groupOf(point))}`, "aria-label": point.text.slice(0, 80) });
-    const show = () => showPoint(point, nearest[index] && points[nearest[index][0]], nearest[index]?.[1]);
-    mark.addEventListener("mouseenter", show);
-    mark.addEventListener("focus", show);
-    mark.addEventListener("click", async () => {
-      if (point.chat.id !== state.chat.id) await openChat(point.chat.id);
-      state.chat.at = point.message.key;
-      set({ view: "read", spot: spotOf(state.chat, point.message.key) });
-    });
+    const [, paint] = groupOf(point);
+    const isHere = point.chat === state.chat.id && (state.spot?.reply ?? state.spot?.prompt) === point.message.key;
+    return shape("path", { d: SHAPES[point.kind], class: `mark${isHere ? " now" : ""}`, style: `fill:${paint};transform:translate(${x}px, ${y}px)`,
+      onmouseenter: (event) => tell(event, point, points[nearest[index]?.[0]], nearest[index]?.[1]), onmouseleave: () => showTip(null), onclick: () => go(point) });
   });
-  plot.replaceChildren(svg);
-  const shapes = [...new Set(points.map((point) => point.kind))];
-  const sign = (kind, fill) => { const node = document.createElementNS(SVG, "svg"); node.setAttribute("viewBox", "-8 -8 16 16"); const shape = document.createElementNS(SVG, "path"); shape.setAttribute("d", SHAPES[kind]); shape.setAttribute("style", `fill:${fill}`); node.append(shape); return node; };
-  $("#map-legend").replaceChildren(...(colour === "kind" ? shapes.map((kind) => el("span", {}, sign(kind, paint(KINDS[kind])), KINDS[kind]))
-    : [...groups.map((group) => el("span", {}, sign("reply", paint(group)), group)), ...(shapes.length > 1 ? shapes : []).map((kind) => el("span", {}, sign(kind, "var(--soft)"), KINDS[kind]))]));
+  return [
+    shape("svg", { class: "plot", viewBox: `0 0 ${WIDTH} ${HEIGHT}` },
+      shape("path", { class: "zero", d: `M0 ${zeroY}H${WIDTH}M${zeroX} 0V${HEIGHT}` }),
+      ...[[WIDTH - 4, Math.min(HEIGHT - 4, zeroY + 14), "end", `component 1, ${(100 * shares[0]).toFixed(0)}%`], [Math.min(WIDTH - 110, zeroX + 7), 12, "start", `component 2, ${(100 * shares[1]).toFixed(0)}%`]].map(([x, y, anchor, text]) => shape("text", { x, y, "text-anchor": anchor }, document.createTextNode(text))),
+      ...marks),
+    el("div", { class: "legend" }, [...groups].map(([group, paint]) => el("span", { style: `--mark:${paint}` }, el("i"), group))),
+  ];
 }
 
-function showPoint(point, other, cosine) {
-  $("#mark").replaceChildren(el("p", {}, el("b", {}, `${KINDS[point.kind]}${point.model ? `, ${modelName(point.model)}` : ""} `), point.text.slice(0, 420)),
-    other ? el("p", { class: "soft" }, `Nearest, at cosine ${cosine.toFixed(2)}: ${other.text.slice(0, 160)}`) : "");
+function tell(event, point, other, cosine) {
+  $("#tip").replaceChildren(el("b", {}, point.message.model ? modelName(point.message.model) : "Prompt"), el("p", {}, point.text.slice(0, 320)), other ? el("p", {}, el("small", {}, `nearest, cosine ${cosine.toFixed(2)}`), ` ${other.text.slice(0, 110)}`) : "");
+  showTip(event.target.getBoundingClientRect());
 }
 
-export function watchMap() {
-  $("#draw").addEventListener("click", draw);
-  $("#map-colour").addEventListener("change", (event) => { colour = event.target.value; drawPlot(); });
-  for (const button of $$("[data-all]")) button.addEventListener("click", () => pickAll(button.dataset.all));
-  new ResizeObserver(() => state.view === "map" && drawn && drawPlot()).observe($("#plot"));
+async function go(point) {
+  if (point.chat !== state.chat.id) await openChat(point.chat);
+  if (!state.chat.messages[point.message.key]) return;
+  choose(spotOf(state.chat, point.message.key));
+  requestAnimationFrame(() => requestAnimationFrame(() => bringIn()));
 }

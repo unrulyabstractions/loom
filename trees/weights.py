@@ -123,10 +123,7 @@ class Writer(Weights):
         return [text.show(id, reading) for id, reading in zip(self._fed, self._readings, strict=True)]
 
     def write(self, settings: Settings, is_stopped: Callable[[], bool], text: "Spelling") -> Iterator[dict]:
-        """Draw replies to what it has read, as many side by side as the memory holds.
-
-        Reply number n has the seed of the first plus n, so each can be drawn again alone.
-        """
+        """Draw replies to what it has read, as many side by side as the memory holds."""
         first = random.randrange(2**32) if settings.seed is None else settings.seed
         rows = [_Row(number, first + number, text.copy()) for number in range(settings.replies)]
         yield {"type": "writing", "seeds": [row.seed for row in rows]}
@@ -215,18 +212,27 @@ class Spelling:
     def copy(self) -> "Spelling":
         return Spelling(self._codec, self._decoder.getstate())
 
+    def spell(self, id: int) -> str:
+        """The letters that a token completes."""
+        return self._decoder.decode(self._codec.bytes_of(id))
+
     def show(self, id: int, reading: Reading) -> dict:
         """A token as the page needs it. `text` is what it completes, `bytes` what it is when that differs."""
         shown = {
             "id": id,
-            "text": self._decoder.decode(self._codec.bytes_of(id)),
+            "text": self.spell(id),
             "surprisal": reading.surprisal,
             "entropy": reading.entropy,
             "rank": reading.rank,
-            "top": [[other, *self._name(other), logprob] for other, logprob in reading.top],
+            "top": [self._candidate(other, logprob) for other, logprob in reading.top],
         }
         name, is_text = self._name(id)
         return shown if is_text else shown | {"bytes": name}
+
+    def _candidate(self, id: int, logprob: float) -> list:
+        """A token that could come next, and whether a reply could go on from it as text."""
+        name, is_text = self._name(id)
+        return [id, name, is_text and id not in self._codec.special_ids, logprob]
 
     def _name(self, id: int) -> tuple[str, bool]:
         """The text of a token, or its bytes when it is only a part of a letter."""

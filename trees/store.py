@@ -86,10 +86,10 @@ def prompt_summary(prompt: dict) -> dict:
 def chat_summary(chat: dict) -> dict:
     """A chat without its settings: enough to list it, and to choose its texts for the map."""
     texts = [
-        {key: message.get(key) for key in ("key", "parent", "role", "content", "model")}
+        {key: message.get(key) for key in ("key", "parent", "role", "content", "model", "plain")}
         for message in chat["messages"].values()
     ]
-    return {key: chat[key] for key in ("id", "updated", "title", "plain")} | {"texts": texts}
+    return {key: chat[key] for key in ("id", "updated", "title")} | {"texts": texts}
 
 
 def _check(key: str) -> None:

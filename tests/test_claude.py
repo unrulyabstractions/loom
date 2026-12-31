@@ -89,3 +89,14 @@ def test_requests_side_by_side_share_the_limit(tmp_path):
     ledger.settle(0.6, "m", 0.1)
     ledger.hold(0.6)
     assert ledger.spent_usd == 0.1
+
+
+@pytest.mark.parametrize(("error", "is_billed"), [(httpx2.ConnectError, False), (httpx2.ReadError, True)])
+def test_an_answer_that_may_have_been_billed_counts(tmp_path, error, is_billed):
+    def broken(request):
+        raise error("no answer")
+
+    judge, _ = judge_with(tmp_path, broken)
+    with pytest.raises(JudgeError):
+        list(judge.ask(["his"], ["a man?"]))
+    assert (judge.ledger.spent_usd > 0) == is_billed

@@ -1,4 +1,4 @@
-// A short word at the bottom of the page, with a way back when something was undone.
+// A short word above the dock, with a way back when something was undone.
 
 import { $ } from "./dom.js";
 

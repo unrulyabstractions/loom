@@ -1243,6 +1243,7 @@ source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
     { name = "httpx" },
+    { name = "httpx2" },
     { name = "huggingface-hub" },
     { name = "jinja2" },
     { name = "mlx", marker = "sys_platform == 'darwin'" },
@@ -1262,6 +1263,7 @@ dev = [
 requires-dist = [
     { name = "anthropic", specifier = ">=1" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "httpx2", specifier = ">=2.18.4" },
     { name = "huggingface-hub", specifier = ">=1.0" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "mlx", marker = "sys_platform == 'darwin'", specifier = ">=0.30" },

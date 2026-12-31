@@ -1,7 +1,7 @@
-// What the page knows. Everything the person set last is remembered in this browser.
+// What the page knows. What the person set last is remembered in this browser.
 
-const KEPT = ["model", "exact", "settings", "plain", "system", "view", "colour", "markers", "unit", "shown", "tab", "wholeReplies", "judgedBy"];
-const remembered = JSON.parse(localStorage.getItem("trees") ?? "{}");
+const KEPT = ["model", "exact", "settings", "plain", "system", "colour", "special", "unit", "wholeReplies", "judgedBy", "kinds"];
+const remembered = JSON.parse(localStorage.getItem("board") ?? "{}");
 
 export const state = {
   model: "olmo-3-7b/rl",
@@ -9,24 +9,22 @@ export const state = {
   settings: { temperature: 1, top_p: 1, top_k: 0, min_p: 0, repetition_penalty: 1, max_tokens: 256, seed: null, replies: 8 },
   plain: false,
   system: null, // null stands for the default of the model
-  view: "read",
-  colour: "text",
-  markers: false,
+  colour: "text", // or "tokens", "surprisal", "entropy"
+  special: true, // whether the special tokens are shown, as the model reads and writes them
   unit: "nats",
-  shown: "chance",
-  tab: "here",
   wholeReplies: true,
   judgedBy: "claude", // or "mac"
+  kinds: ["reply"], // what the map embeds: "reply", "prompt", "both"
   ...remembered,
   models: [],
   judges: {},
   chat: null,
   readings: new Map(), // how a model read each message of the chat, by the message's key
-  spot: null, // the place in the tree that the panel speaks of
-  reference: null, // another spot, to compare the default behavior with
-  token: null, // { message, index }: the token that the panel shows
+  spot: null, // the chosen place in the tree
+  reference: null, // the place that orientations are taken from
+  shown: null, // the measure that stands at every branching point
   hidden: new Set(), // models left out of the tree
-  picked: new Set(), // texts for the map and for "picked replies": "chat/message/kind"
+  picked: new Set(), // messages for the map and for comparing: "chat/message"
   run: null, // what is being written now
 };
 
@@ -46,7 +44,7 @@ export function changed() {
 
 export function set(changes) {
   Object.assign(state, changes);
-  localStorage.setItem("trees", JSON.stringify(Object.fromEntries(KEPT.map((key) => [key, state[key]]))));
+  localStorage.setItem("board", JSON.stringify(Object.fromEntries(KEPT.map((key) => [key, state[key]]))));
   changed();
 }
 
@@ -59,6 +57,7 @@ export const keep = (message) => !state.hidden.has(message.model);
 
 // Loading a model ahead of time does not count: anything else may cut in.
 export const isBusy = () => Boolean(state.run && !state.run.isLoadOnly);
+export const isEmpty = () => !Object.keys(state.chat?.messages ?? {}).length;
 
 // A model as it is named beside a message: "olmo-3-7b/rl@16".
 export const signature = () => `${state.model}@${bits()}`;
@@ -66,9 +65,12 @@ export const signature = () => `${state.model}@${bits()}`;
 export function modelName(signed) {
   const model = modelOf(signed);
   if (!model) return signed;
-  const isFast = Number(signed.split("@")[1]) < model.precisions[0];
-  return `${model.family} ${model.stage}${isFast ? ", fast" : ""}`;
+  const isSmall = Number(signed.split("@")[1]) < model.precisions[0];
+  return `${model.family} ${model.stage}${isSmall ? ", 4-bit" : ""}`;
 }
+
+export const pickId = (key) => `${state.chat.id}/${key}`;
+export const pickedReplies = () => Object.values(state.chat?.messages ?? {}).filter((message) => message.role === "assistant" && state.picked.has(pickId(message.key)));
 
 let counter = 0;
 export const newKey = () => `${Date.now().toString(36)}-${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;

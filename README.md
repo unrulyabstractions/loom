@@ -20,11 +20,15 @@ The page opens in your browser. Models come from Hugging Face. The app uses thos
 
 ## What you can do
 
-**Grow a tree.** Give a prompt, and if you like, the words that replies start with. Replies share the tokens they start with, and part where they differ. An edge is as thick as its token is likely. Grow more from any card, from any token the model did not pick, or from words of your own.
+**Write on the board.** Type a prompt anywhere and press Enter. The replies grow from it as a tree. They share the tokens they start with, and part where they differ. An edge is as thick as its token is likely.
+
+**See everything that the model reads.** The system prompt is the first card of a tree in the chat format. You edit it on the board. The special tokens of the chat template stand around every text, and the end token stands at the end of a finished reply. Base models get plain text, unless you choose otherwise.
+
+**Go on from any place.** Click a card, a word inside it, or a likely token that no reply took. Then grow more replies from there, or type words of your own first. After a finished reply, type the next message.
 
 **Compare stages.** Stages of one family share a vocabulary, so their replies hang on one tree.
 
-**Read the tokens.** Color a text by its tokens, their surprisal or their entropy. The panel shows cross-entropy, perplexity and entropy for every message, and what else the model had in mind at each token.
+**Read the tokens.** Color the texts by their tokens, their surprisal or their entropy. The panel shows cross-entropy, perplexity and entropy. Point at a token to see the others that were likely.
 
 **Ask questions.** Write yes-or-no questions about every reply. A judge answers them. The mean answer at a place in the tree is the **default behavior** there.
 

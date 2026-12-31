@@ -3,6 +3,7 @@
 import json
 import mimetypes
 from collections.abc import Callable, Iterator
+from dataclasses import asdict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import chain
@@ -18,6 +19,7 @@ from .embeddings import MODEL, Embedder, project
 from .engine import Engine, Questions, Request, Run
 from .sampling import Settings
 from .store import Store
+from .weights import Spelling
 
 PAGE = Path(__file__).parent / "page"
 HOST = "127.0.0.1"
@@ -73,9 +75,13 @@ class App:
             "alphabet": codec.alphabet,
         }
 
-    def count(self, body: dict) -> dict:
-        """How many tokens a text is, without the model."""
-        return {"tokens": len(self.engine.codec(self.models[body["model"]]).encode(body["text"]))}
+    def tokens(self, body: dict) -> dict:
+        """The tokens that a model would read, with those of its template. The model itself is not needed."""
+        codec = self.engine.codec(self.models[body["model"]])
+        plain = bool(body.get("plain"))
+        read = codec.tokens(plain, None if plain else body.get("system"), body["messages"], [])
+        text = Spelling(codec)
+        return {"tokens": [asdict(token) | {"text": text.spell(token.id)} for token in read]}
 
     def map(self, body: dict) -> dict:
         """Embed texts and project them. The texts go to OpenAI, unless they are known already."""
@@ -148,9 +154,12 @@ def make_server(app: App, port: int) -> ThreadingHTTPServer:
         pass
 
     Handler.app = app
-    server = ThreadingHTTPServer((HOST, port), Handler)
-    server.daemon_threads = True
-    return server
+    return _Server((HOST, port), Handler)
+
+
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128  # a page asks for all its parts at once, and several tabs may be open
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -193,8 +202,8 @@ class _Handler(BaseHTTPRequestHandler):
             case ["api", "stop"]:
                 self.app.stop()
                 self._json({})
-            case ["api", "count"]:
-                self._json(self.app.count(body))
+            case ["api", "tokens"]:
+                self._json(self.app.tokens(body))
             case ["api", "judge"]:
                 self._stream(self.app.judge(body))
             case ["api", "map"]:

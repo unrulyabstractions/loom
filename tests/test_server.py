@@ -1,11 +1,13 @@
 import http.client
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
 
 from trees.checkpoints import Catalogue, Checkpoint
+from trees.prompt import Token
 from trees.server import App, make_server
 from trees.store import Store, chat_summary, prompt_summary
 
@@ -29,6 +31,19 @@ class FakeEngine:
 
     def __init__(self):
         self.runs = []
+
+    def codec(self, model):
+        """Every message is one token, after one of the template."""
+        pieces = [b"<start>"]
+
+        def tokens(plain, system, messages, reply):
+            own = [
+                Token(pieces.append(m["content"].encode()) or len(pieces) - 1, n, False)
+                for n, m in enumerate(messages)
+            ]
+            return [Token(0, 0, True), *own]
+
+        return SimpleNamespace(tokens=tokens, bytes_of=pieces.__getitem__)
 
     def submit(self, work):
         self.runs.append(FakeRun(work))
@@ -98,6 +113,16 @@ def test_plain_text_has_no_system_prompt(site):
     assert engine.runs[0].work.system is None
 
 
+def test_the_tokens_of_a_prompt_come_without_a_run(site):
+    ask, engine = site
+    status, answer = ask("POST", "/api/tokens", {"model": MODEL.key, "messages": RUN["messages"]})
+    assert status == 200 and engine.runs == []
+    assert [(t["text"], t["message"], t["marker"]) for t in json.loads(answer)["tokens"]] == [
+        ("<start>", 0, True),
+        ("Hi", 0, False),
+    ]
+
+
 def test_only_the_named_judge_gets_the_texts(site):
     ask, engine = site
     work = {"texts": ["a"], "questions": ["b?"]}
@@ -134,6 +159,13 @@ def test_the_page_and_its_parts_are_served(site):
     for path in ("/", "/style.css", "/app.js", "/art/roboto-mono.woff2"):
         status, content = ask("GET", path)
         assert status == 200 and content
+
+
+def test_several_tabs_can_open_at_once(site):
+    ask, _ = site
+    with ThreadPoolExecutor(80) as pool:
+        answers = list(pool.map(lambda _: ask("GET", "/app.js")[0], range(80)))
+    assert answers == [200] * 80
 
 
 def test_texts_do_not_leave_unless_asked_to(site):

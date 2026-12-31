@@ -1,4 +1,4 @@
-// Tokens on the page: coloured by what the model made of them, with a tip on hover.
+// Tokens on the page: coloured by what the model made of them, with a tip on hover while they are.
 
 import { $, el } from "./dom.js";
 import { DARKEST, decimal, name, percent } from "./numbers.js";
@@ -12,7 +12,7 @@ export function spans(tokens, key, from = 0) {
 }
 
 function span(token, key, index) {
-  const node = el("span", { class: classOf(token, key, index), "data-key": key, "data-index": index });
+  const node = el("span", { class: classOf(token), "data-key": key, "data-index": index });
   const value = state.colour === "entropy" ? token.entropy : token.surprisal;
   if (state.colour === "surprisal" || state.colour === "entropy") {
     if (value !== null && !token.marker) node.style.setProperty("--heat", `${Math.round((Math.min(1, value / DARKEST) * STRONGEST))}%`);
@@ -23,9 +23,8 @@ function span(token, key, index) {
   return node;
 }
 
-function classOf(token, key, index) {
-  const isChosen = state.token?.message === key && state.token.index === index;
-  return ["t", token.marker && "marker", token.given && "given", isChosen && "chosen"].filter(Boolean).join(" ");
+function classOf(token) {
+  return ["t", token.marker && "marker", token.given && "given"].filter(Boolean).join(" ");
 }
 
 export function tokenAt(node) {
@@ -33,29 +32,46 @@ export function tokenAt(node) {
   return state.readings.get(key)?.tokens[Number(index)];
 }
 
-// One tip for every token on the page.
-export function watchTokens() {
-  const tip = $("#tip");
+// What the model made of one token, written into the tip.
+export function tipOf(token) {
+  const known = token.surprisal !== null;
+  const row = (label, value) => el("span", {}, el("small", {}, label), value);
+  $("#tip").replaceChildren(el("b", {}, name(token) || "∅"), ...[
+    known ? row("probability", percent(Math.exp(-token.surprisal))) : null,
+    known ? row("rank", token.rank.toLocaleString("en")) : null,
+    known ? row("surprise", `${decimal(token.surprisal, state.unit)} ${state.unit}`) : null,
+    known ? row("entropy", `${decimal(token.entropy, state.unit)} ${state.unit}`) : null,
+    row("id", token.id),
+    token.marker || token.given ? row("written by", token.marker ? "the template" : "you") : null,
+  ].filter(Boolean));
+}
+
+// One tip for the whole page: for tokens while they are coloured, and for whatever carries a `data-tip`.
+export function watchTips() {
+  let pressed = null; // whatever was clicked stays quiet until the pointer leaves it
   document.addEventListener("mouseover", (event) => {
-    const node = event.target.closest?.(".t");
-    const token = node && tokenAt(node);
-    if (!token) return void (tip.hidden = true);
-    const known = token.surprisal !== null;
-    tip.replaceChildren(
-      el("b", {}, name(token) || "∅"),
-      el("span", {}, `token ${token.id}${token.marker ? ", from the template" : token.given ? ", given" : ""}`),
-      known ? el("span", {}, `probability ${percent(Math.exp(-token.surprisal))}, rank ${token.rank.toLocaleString("en")}`) : el("span", {}, "the first token has no numbers"),
-      known ? el("span", {}, `surprisal ${decimal(token.surprisal, state.unit)}, entropy ${decimal(token.entropy, state.unit)} ${state.unit}`) : null,
-    );
+    const node = event.target.closest?.(".t, [data-tip]");
+    if (node && node === pressed) return;
+    pressed = null;
+    if (node?.dataset.tip) {
+      $("#tip").replaceChildren(node.dataset.tip);
+      return showTip(node.getBoundingClientRect());
+    }
+    const token = node && state.colour !== "text" && tokenAt(node);
+    if (!token) return showTip(null);
+    tipOf(token);
     showTip(node.getClientRects()[0] ?? node.getBoundingClientRect());
   });
-  document.addEventListener("scroll", () => (tip.hidden = true), true);
+  document.addEventListener("pointerdown", (event) => { pressed = event.target.closest?.(".t, [data-tip]") ?? null; showTip(null); });
+  document.addEventListener("scroll", () => showTip(null), true);
 }
 
 export function showTip(box) {
   const tip = $("#tip");
-  tip.hidden = false;
-  const left = Math.min(innerWidth - tip.offsetWidth - 8, Math.max(8, box.left));
+  tip.hidden = !box;
+  if (!box) return;
+  const middle = box.width ? box.left + box.width / 2 : box.left;
+  const left = Math.min(innerWidth - tip.offsetWidth - 8, Math.max(8, middle - tip.offsetWidth / 2));
   const isAbove = box.top > tip.offsetHeight + 12;
-  tip.style.translate = `${left}px ${isAbove ? box.top - tip.offsetHeight - 6 : box.bottom + 6}px`;
+  tip.style.translate = `${left}px ${isAbove ? box.top - tip.offsetHeight - 8 : box.bottom + 8}px`;
 }

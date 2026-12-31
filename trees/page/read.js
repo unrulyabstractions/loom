@@ -1,142 +1,126 @@
-// The chat from top to bottom: the messages on the path to the one that is shown.
+// The replies that pass through a place, to read them whole, and the numbers of their tokens.
 
-import { goTo, goToSpot, removeMessage, spotOf } from "./chat.js";
-import { $, $$, el, fit, icon } from "./dom.js";
-import { markdown } from "./markdown.js";
-import { decimal, perplexity, totals } from "./numbers.js";
-import { alphabetOf, changed, isBusy, modelName, state } from "./state.js";
+import { axisColour, questionsOf, scoresOf } from "./axes.js";
+import { dominant } from "./behavior.js";
+import { bringIn, choose } from "./board.js";
+import { formOf, removeMessage, spotOf } from "./chat.js";
+import { el, icon, shape } from "./dom.js";
+import { counted, csv, DARKEST, decimal, name, perplexity, totals, UNITS } from "./numbers.js";
+import { act, note, pills, toggle } from "./panel.js";
+import { alphabetOf, changed, isBusy, keep, modelName, pickId, set, signature, state } from "./state.js";
 import { toast } from "./toast.js";
-import { spans } from "./tokens.js";
-import { messagesUnder, path, tip } from "./tree.js";
+import { showTip, spans, tipOf } from "./tokens.js";
+import { promptWords, systemWords } from "./template.js";
+import { look, placeIn, textOf } from "./tree.js";
 import { grow, measure } from "./write.js";
 
-let editing = null;
-let drawn = ""; // what the page shows, to leave alone what did not change
+const COLOURS = { text: "Text", tokens: "Tokens", surprisal: "Surprise", entropy: "Entropy" };
+const MOST = 60;
+const CHART = { width: 380, height: 54 };
 
 export function drawRead() {
-  const box = $("#read");
-  if (state.view !== "read" || !state.chat) return;
-  const messages = state.chat.at ? path(state.chat, state.chat.at) : [];
-  const isAtEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-  const looks = JSON.stringify([state.chat.id, state.colour, state.markers, state.unit, state.token, editing, isBusy(), [...state.picked]]);
-  const list = $("#messages");
-  if (looks !== drawn) list.replaceChildren();
-  drawn = looks;
-  const old = new Map($$(":scope > article", list).map((node) => [node.dataset.message, node]));
-  const wanted = [];
-  if (state.markers && state.colour !== "text" && state.readings.has("system") && !state.chat.plain) wanted.push(systemCard());
-  for (const message of messages) {
-    const reading = state.readings.get(message.key);
-    const stamp = `${message.content.length}/${reading?.tokens.length}/${reading?.measured}/${message.reason}/${messagesUnder(state.chat, message.parent).length}/${message.speed}`;
-    const held = old.get(message.key);
-    wanted.push(held?.dataset.stamp === stamp ? held : card(message, reading, stamp));
-  }
-  list.replaceChildren(...wanted);
-  if (isAtEnd && state.run?.keys.size) box.scrollTop = box.scrollHeight;
+  const place = placeIn(state.chat, state.spot);
+  const colours = pills(COLOURS, state.colour, (colour) => set({ colour }), "Colour");
+  if (!place) return { body: [colours, note("Type on the board, and read here.")] };
+  const { before, through } = look(state.chat, state.readings, place, alphabetOf, keep);
+  const isAlone = through.length === 1;
+  return {
+    body: [
+      el("div", { class: "row" }, colours, toggle("Special tokens", state.special, (special) => set({ special }), "Everything that the model reads and writes, with what the chat template adds")),
+      isHeat() ? scale() : null,
+      place.depth && !isAlone ? el("p", { class: "prefix", "data-id": "prefix" }, textOf(before)) : asked(state.chat.messages[place.prompt]),
+      through.slice(0, MOST).map((reply) => card(reply, place.depth, isAlone)),
+      through.length > MOST ? note(`${through.length - MOST} more on the board`) : null,
+    ],
+    foot: numbers(place, through),
+  };
 }
 
-function systemCard() {
-  return el("article", { class: "message system" }, el("header", {}, el("b", {}, "System prompt")), el("div", { class: "body tokens" }, spans(state.readings.get("system").tokens, "system").flat()));
-}
+const isHeat = () => state.colour === "surprisal" || state.colour === "entropy";
 
-function card(message, reading, stamp) {
-  const isReply = message.role === "assistant";
-  const isWriting = state.run?.keys.has(message.key);
-  const beside = messagesUnder(state.chat, message.parent, message.role);
-  const place = beside.indexOf(message);
-  const node = el("article", { class: `message ${message.role}`, "data-message": message.key, "data-stamp": stamp });
-  const go = (step) => () => goTo(tip(state.chat, beside[place + step].key));
-  node.append(
-    el("header", {},
-      el("b", {}, isReply ? modelName(message.model) : state.chat.plain ? "Text" : "You"),
-      beside.length > 1 ? el("span", { class: "pager" },
-        el("button", { class: "icon", "aria-label": "The one before", disabled: place === 0, onclick: go(-1) }, icon("left")),
-        `${place + 1} of ${beside.length}`,
-        el("button", { class: "icon", "aria-label": "The next one", disabled: place === beside.length - 1, onclick: go(1) }, icon("right"))) : null,
-      el("span", { class: "soft numbers" }, summary(reading)),
-      el("span", { class: "acts" }, acts(message, isReply, isWriting))),
-    editing === message.key ? editor(message) : body(message, reading, isWriting),
-  );
-  if (message.reason === "length" && !isWriting) node.append(el("p", { class: "hint" }, "It stopped at the token limit. ", el("button", { class: "link", onclick: () => grow(spotOf(state.chat, message.key), { replies: 1 }) }, "Go on from here")));
-  if (isReply && message.reason === "stop" && !message.content.trim()) node.append(el("p", { class: "hint" }, "The model ended its reply at once."));
-  return node;
-}
+const scale = () => el("div", { class: `scale ${state.colour}` }, "0", el("i"), `${decimal(DARKEST, state.unit)}+ ${state.unit}`);
 
-function summary(reading) {
-  const sum = reading && totals(reading);
-  return sum ? `${sum.count} tokens, cross-entropy ${decimal(sum.crossEntropy, state.unit)}, perplexity ${perplexity(sum.perplexity)}` : "";
-}
+const shown = (tokens, key, from = 0) => spans(tokens, key, from).flat().filter((node) => state.special || !node.classList?.contains("marker"));
 
-function body(message, reading, isWriting) {
-  if (state.colour === "text" || !reading) {
-    const shown = message.role === "assistant" && !state.chat.plain ? markdown(message.content) : message.content;
-    return el("div", { class: `body ${message.role === "assistant" && !state.chat.plain ? "prose" : "plain"}${isWriting ? " writing" : ""}` }, shown);
-  }
-  const lead = message.role === "assistant" && state.markers ? spans(state.readings.get("lead")?.tokens ?? [], "lead") : [];
-  const own = spans(reading.tokens, message.key).filter((_, index) => state.markers || !reading.tokens[index].marker);
-  return el("div", { class: `body tokens ${state.colour}${isWriting ? " writing" : ""}` }, lead.flat(), own.flat());
-}
-
-function acts(message, isReply, isWriting) {
-  if (isWriting) return [];
-  const act = (name, label, onclick) => el("button", { class: "icon", title: label, "aria-label": label, onclick }, icon(name));
-  const kind = isReply ? "reply" : "prompt";
-  const id = `${state.chat.id}/${message.key}/${kind}`;
+// The prompt with its system prompt, as the model reads them.
+function asked(message) {
+  const isFirst = !message.parent && !formOf(state.chat, message.key).plain;
   return [
-    el("button", { class: "pick", "aria-pressed": state.picked.has(id), title: `Pick this ${kind} for the map and for comparing`, onclick: () => pick(id) }, state.picked.has(id) ? "Picked" : "Pick"),
-    act("copy", "Copy", () => navigator.clipboard.writeText(message.content).then(() => toast("Copied"))),
-    isReply ? null : act("edit", "Edit as a new branch", () => edit(message.key)),
-    isReply && !isBusy() ? act("again", "Another reply to the same prompt", () => grow({ prompt: message.parent, reply: null, depth: 0 }, { replies: 1 })) : null,
-    isReply && !isBusy() ? act("more", "Go on from the end of this reply", () => grow(beforeEnd(message), { replies: 1 })) : null,
-    !isBusy() && state.readings.get(message.key)?.measured.split("@")[0] !== state.model && alphabetOf(state.model) === alphabetOf(message.model ?? state.model) ? act("eye", "Take the numbers with the chosen model", () => measure(message.key)) : null,
-    isBusy() ? null : act("trash", "Delete, with all below it", () => { const undo = removeMessage(message.key); toast("Deleted", undo); }),
+    isFirst ? el("article", { class: "asked system", "data-id": "system" }, el("div", { class: `words ${state.colour}` }, systemWords(message))) : null,
+    el("article", { class: "asked", "data-id": message.key }, el("div", { class: `words ${state.colour}` }, promptWords(message))),
   ];
 }
 
-// The end of a reply, before its end token, so that the model can go on.
-function beforeEnd(message) {
-  const { tokens } = state.readings.get(message.key);
-  return { prompt: message.parent, reply: message.key, depth: tokens.length - (tokens.at(-1)?.marker ? 1 : 0) };
+function card(reply, depth, isAlone) {
+  const reading = state.readings.get(reply.key);
+  const scores = scoresOf(reply);
+  const axis = scores ? dominant(scores) : -1;
+  const from = isAlone ? 0 : depth;
+  const words = isAlone && depth && depth < reading.tokens.length ? [el("span", { class: "before" }, shown(reading.tokens.slice(0, depth), reply.key)), shown(reading.tokens.slice(depth), reply.key, depth)] : shown(reading.tokens.slice(from), reply.key, from);
+  const isPicked = state.picked.has(pickId(reply.key));
+  const isWriting = state.run?.keys.has(reply.key);
+  return el("article", { class: `reply${isWriting ? " writing" : ""}${isPicked ? " picked" : ""}`, "data-id": reply.key, style: axis >= 0 ? `--mark:${axisColour(axis)}` : null, onclick: (event) => goTo(event, reply) },
+    el("header", {}, el("small", {}, modelName(reply.model)),
+      scores ? el("div", { class: "dots" }, scores.map((score, index) => el("i", { class: score >= 0.5 ? "yes" : "", style: `--mark:${axisColour(index)}`, "data-tip": `${questionsOf()[index]} ${score.toFixed(2)}` }))) : null,
+      isWriting ? null : el("div", { class: "acts" },
+        reply.reason === "stop" || isBusy() ? null : act("more", "Go on", () => grow(spotOf(state.chat, reply.key), { replies: 1 })),
+        act("copy", "Copy", () => navigator.clipboard.writeText(reply.content).then(() => toast("Copied"), () => toast("The browser did not allow it"))),
+        act("trash", "Delete", () => isBusy() || toast("Deleted", removeMessage(reply.key))),
+        act("check", isPicked ? "Picked" : "Pick", () => { if (!state.picked.delete(pickId(reply.key))) state.picked.add(pickId(reply.key)); changed(); }, { "aria-pressed": isPicked }))),
+    el("div", { class: `words ${state.colour}${isAlone ? " whole" : ""}` }, words.flat().length ? words : el("i", {}, "The model said nothing.")),
+    isAlone && reply.reason === "length" ? note("Cut at the length limit") : null);
 }
 
-export function pick(id) {
-  if (!state.picked.delete(id)) state.picked.add(id);
-  changed();
+function goTo(event, reply) {
+  const token = event.target.closest(".t");
+  if (getSelection().toString()) return; // someone selects text to copy
+  choose(token && state.colour !== "text" ? { prompt: reply.parent, reply: reply.key, depth: Number(token.dataset.index) + 1 } : spotOf(state.chat, reply.key));
+  requestAnimationFrame(() => requestAnimationFrame(() => bringIn()));
 }
 
-function edit(key) {
-  editing = key;
-  drawRead();
-  const area = $("#edit");
-  fit(area);
-  area.focus();
+// ---- Numbers ----
+
+function numbers(place, through) {
+  const prompt = state.readings.get(place.prompt);
+  const all = through.map((reply) => state.readings.get(reply.key));
+  const rows = [
+    ["Prompt", prompt && totals(prompt)],
+    [through.length === 1 ? "Reply" : `${through.length} replies`, all.length ? totals({ tokens: all.flatMap(counted) }) : null],
+  ].filter(([, sum]) => sum);
+  const key = place.reply ?? (through.length === 1 ? through[0].key : place.prompt);
+  const reading = state.readings.get(key);
+  const isForeign = prompt && prompt.measured !== signature() && alphabetOf(prompt.measured) === alphabetOf(state.model) && !isBusy();
+  return [
+    reading?.tokens.length > 1 ? el("div", { class: "strips" }, strip(reading, key, "surprisal", place), strip(reading, key, "entropy", place)) : null,
+    rows.length ? el("div", { class: "stats" }, el("span"), ["tokens", "cross-entropy", "perplexity", "entropy"].map((label) => el("small", {}, label)),
+      rows.map(([label, sum]) => [el("small", {}, label), el("b", {}, sum.count.toLocaleString("en")), el("b", {}, decimal(sum.crossEntropy, state.unit)), el("b", {}, perplexity(sum.perplexity)), el("b", {}, decimal(sum.entropy, state.unit))])) : null,
+    el("div", { class: "row" }, pills(Object.fromEntries(Object.keys(UNITS).map((unit) => [unit, unit])), state.unit, (unit) => set({ unit }), "Unit"),
+      prompt ? el("small", { "data-tip": "The model behind the numbers of the prompt" }, modelName(prompt.measured)) : null,
+      isForeign ? act("again", `Read the prompt with ${modelName(signature())}`, () => measure(place.prompt)) : null,
+      act("download", "Tokens as CSV", () => saveTokens(place, through))),
+  ];
 }
 
-function editor(message) {
-  const area = el("textarea", { id: "edit", rows: 2, oninput: () => fit(area) });
-  area.value = message.content;
-  const close = () => { editing = null; drawRead(); };
-  const send = () => {
-    editing = null;
-    document.dispatchEvent(new CustomEvent("send", { detail: { parent: message.parent, content: area.value } }));
-  };
-  area.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") close();
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) event.preventDefault(), send();
-  });
-  return el("div", { class: "body" }, area, el("div", { class: "bar" }, el("button", { onclick: close }, "Cancel"), el("button", { class: "main", onclick: send }, "Send as a new branch")));
+// One thin bar per token.
+function strip(reading, key, kind, place) {
+  const values = reading.tokens.map((token) => (token.marker ? null : token[kind]));
+  const top = Math.max(1, ...values.filter((value) => value !== null));
+  const step = CHART.width / values.length;
+  const chosen = place.reply === key && place.depth < values.length ? place.depth - 1 : -1;
+  const bars = (isWanted) => values.map((value, index) => (value === null || !isWanted(index) ? "" : `M${(index * step).toFixed(2)} ${CHART.height}v${-Math.max(0.8, (value / top) * CHART.height).toFixed(2)}h${Math.max(0.5, step - (step > 3 ? 1.2 : 0)).toFixed(2)}V${CHART.height}z`)).join("");
+  const at = (event) => { const box = event.currentTarget.getBoundingClientRect(); return Math.min(values.length - 1, Math.max(0, Math.floor(((event.clientX - box.left) / box.width) * values.length))); };
+  return el("figure", { class: `strip ${kind}`, "data-id": kind }, el("figcaption", {}, kind === "entropy" ? "Entropy" : "Surprise", el("small", {}, `${decimal(top, state.unit)} ${state.unit}`)),
+    shape("svg", {
+      viewBox: `0 0 ${CHART.width} ${CHART.height}`, preserveAspectRatio: "none",
+      onmousemove: (event) => { tipOf(reading.tokens[at(event)]); showTip({ left: event.clientX, top: event.currentTarget.getBoundingClientRect().top, bottom: event.currentTarget.getBoundingClientRect().bottom }); },
+      onmouseleave: () => showTip(null),
+      onclick: (event) => { const message = state.chat.messages[key]; if (message.role === "assistant") choose({ prompt: message.parent, reply: key, depth: at(event) + 1 }); },
+    }, shape("path", { d: bars((index) => index !== chosen) }), shape("path", { class: "now", d: bars((index) => index === chosen) })));
 }
 
-// A click on a token shows its numbers, and moves the panel to that place in the tree.
-export function watchRead() {
-  $("#read").addEventListener("click", (event) => {
-    const node = event.target.closest(".t");
-    if (!node) return;
-    const { key, index } = node.dataset;
-    const message = state.chat.messages[key];
-    if (message?.role === "assistant") goToSpot({ prompt: message.parent, reply: key, depth: Number(index) + 1 });
-    else state.token = { message: key, index: Number(index) }, goTokens();
-  });
+function saveTokens(place, through) {
+  const parts = [["prompt", place.prompt], ...through.map((reply, index) => [`reply ${index + 1}`, reply.key])].map(([label, key]) => ({ label, reading: state.readings.get(key) })).filter((part) => part.reading);
+  const link = el("a", { href: URL.createObjectURL(new Blob([csv(parts)], { type: "text/csv" })), download: "tokens.csv" });
+  link.click();
+  URL.revokeObjectURL(link.href);
 }
-
-const goTokens = () => document.dispatchEvent(new Event("token"));

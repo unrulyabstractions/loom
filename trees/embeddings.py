@@ -27,6 +27,10 @@ class EmbeddingError(ValueError):
     """The texts were not embedded. The message is for the page."""
 
 
+class LostAnswerError(EmbeddingError):
+    """The answer was lost on its way, and may have been billed."""
+
+
 class Embedder:
     """OpenAI's embeddings, with a dollar limit over all that this folder ever spent."""
 
@@ -54,12 +58,15 @@ class Embedder:
         # A token is at least one byte, so this is more than the texts can cost.
         most = sum(len(text.encode()) for text in texts) * USD_PER_TOKEN
         self.ledger.hold(most)
-        tokens = 0
+        cost = 0.0
         try:
             answer = self._request(texts)
-            tokens = answer["usage"]["total_tokens"]
+            cost = answer["usage"]["total_tokens"] * USD_PER_TOKEN
+        except LostAnswerError:
+            cost = most
+            raise
         finally:
-            self.ledger.settle(most, MODEL, tokens * USD_PER_TOKEN)
+            self.ledger.settle(most, MODEL, cost)
         rows = sorted(answer["data"], key=lambda row: row["index"])
         return np.array([row["embedding"] for row in rows], dtype=np.float32)
 
@@ -71,8 +78,10 @@ class Embedder:
             response = self._http.post(
                 URL, headers={"Authorization": f"Bearer {key}"}, json={"model": MODEL, "input": texts}
             )
-        except httpx.TransportError as error:
+        except httpx.ConnectError as error:
             raise EmbeddingError(f"OpenAI cannot be reached: {error}") from error
+        except httpx.TransportError as error:
+            raise LostAnswerError(f"The connection to OpenAI broke: {error}") from error
         if response.is_error:
             raise EmbeddingError(f"OpenAI refused: {_complaint(response)}")
         return response.json()

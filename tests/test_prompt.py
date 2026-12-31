@@ -37,6 +37,15 @@ def test_plain_text_has_no_template(model):
     assert b"".join(own.bytes_of(t.id) for t in tokens if not t.marker) == b"At the altar, the nurse and"
 
 
+@pytest.mark.parametrize("model", READY, ids=lambda model: model.key)
+def test_special_tokens_are_known_as_such(model):
+    own = codec(model)
+    template = [token.id for token in own.tokens(False, "Be kind.", MESSAGES[:1], []) if token.marker]
+    special = [own.bytes_of(id).decode() for id in template if id in own.special_ids]
+    assert special and all(name.startswith("<") and name.endswith(">") for name in special)
+    assert not own.special_ids & {t.id for t in own.tokens(True, None, MESSAGES[:1], []) if not t.marker}
+
+
 def test_stages_of_a_family_share_an_alphabet():
     alphabets = {}
     for model in READY:

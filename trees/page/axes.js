@@ -2,7 +2,7 @@
 // looked for in the text. A judge answers all others: Claude, or a model on this computer.
 
 import { stream } from "./api.js";
-import { save } from "./chat.js";
+import { save, saveNow } from "./chat.js";
 import { changed, state } from "./state.js";
 import { defaultOf } from "./behavior.js";
 
@@ -11,6 +11,7 @@ const PATTERN = /^\/(.+)\/([a-z]*)$/;
 
 export const questionsOf = () => state.chat?.questions ?? [];
 export const axisColour = (axis) => `var(--axis-${(axis % COLOURS) + 1})`;
+export const axisInk = (axis) => `var(--axis-ink-${(axis % COLOURS) + 1})`; // dark enough for words
 
 // Questions as they are typed: one per line, with an empty line between groups. Within a group they exclude each
 // other, such as "a man?" and "a woman?", so that their scores can be read as shares.
@@ -26,6 +27,17 @@ export function setQuestions(text) {
 export function groupsOf() {
   let next = 0;
   return (state.chat.groups ?? []).map((length) => Array.from({ length }, () => next++));
+}
+
+// A question as short as its group allows: what all of a group start with says nothing about which is which.
+export function labelOf(axis) {
+  const group = groupsOf().find((one) => one.includes(axis)) ?? [axis];
+  const words = group.map((one) => questionsOf()[one].split(" "));
+  const own = questionsOf()[axis];
+  if (group.length < 2 || PATTERN.test(own)) return own;
+  let shared = 0;
+  while (words.every((one) => one.length > shared + 1 && one[shared] === words[0][shared])) shared += 1;
+  return shared > 2 ? `… ${own.split(" ").slice(shared).join(" ")}` : own;
 }
 
 export const questionsText = () => groupsOf().map((group) => group.map((axis) => questionsOf()[axis]).join("\n")).join("\n\n");
@@ -95,5 +107,6 @@ export async function judge() {
   } finally {
     judging = null;
     if (state.chat === chat) save();
+    else saveNow(chat); // another tree was opened meanwhile
   }
 }

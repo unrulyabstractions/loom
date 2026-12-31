@@ -6,7 +6,7 @@ import pytest
 
 from trees import embeddings
 from trees.costs import Ledger, LimitError
-from trees.embeddings import Embedder, project
+from trees.embeddings import Embedder, EmbeddingError, project
 
 VECTORS = {"a": [3.0, 0.0, 0.0], "b": [0.0, 2.0, 0.0], "c": [0.0, 1.0, 1.0]}
 
@@ -42,6 +42,19 @@ def test_the_limit_stops_a_request_before_it_is_sent(openai, monkeypatch, tmp_pa
     with pytest.raises(LimitError):
         embedder.embed(["a"])
     assert requests == []
+
+
+@pytest.mark.parametrize(("error", "is_billed"), [(httpx.ConnectError, False), (httpx.ReadError, True)])
+def test_an_answer_that_may_have_been_billed_counts(tmp_path, monkeypatch, error, is_billed):
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+
+    def broken(request):
+        raise error("no answer")
+
+    embedder = Embedder(tmp_path / "embeddings", httpx.MockTransport(broken))
+    with pytest.raises(EmbeddingError):
+        embedder.embed(["a"])
+    assert (embedder.ledger.spent_usd > 0) == is_billed
 
 
 def test_places_keep_the_distances_of_points_on_a_plane():

@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import anthropic
+import httpx2
 
 from .costs import Ledger
 
@@ -83,6 +84,8 @@ class ClaudeJudge:
             cost = most
             raise JudgeError("Claude took too long") from error
         except anthropic.APIConnectionError as error:
+            # Without a connection nothing was sent. If it broke later, the answer may have been billed.
+            cost = 0.0 if isinstance(error.__cause__, httpx2.ConnectError) else most
             raise JudgeError("Anthropic cannot be reached") from error
         finally:
             self.ledger.settle(most, MODEL, cost)

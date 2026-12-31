@@ -50,7 +50,9 @@ class Codec:
         self.end_ids = frozenset({*_end_tokens(configs), self._reply_end()})
         self.sampling = {key: configs[1][key] for key in ("temperature", "top_p") if key in configs[1]}
         self.default_system = self._default_system()
-        special = {token.content for token in self._tokenizer.get_added_tokens_decoder().values()}
+        added = self._tokenizer.get_added_tokens_decoder()
+        self.special_ids = frozenset(added)
+        special = {token.content for token in added.values()}
         words = self._tokenizer.get_vocab(with_added_tokens=False).items()
         words = sorted(item for item in words if item[0] not in special)
         self.alphabet = hashlib.sha256(json.dumps(words).encode()).hexdigest()[:12]

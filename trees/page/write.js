@@ -2,67 +2,67 @@
 
 import { post, run } from "./api.js";
 import { judge } from "./axes.js";
-import { addMessage, goTo, save, saveReading } from "./chat.js";
-import { bits, changed, defaultSystem, isBusy, set, signature, state } from "./state.js";
-import { path } from "./tree.js";
+import { addMessage, formOf, hasSameForm, save, saveReading } from "./chat.js";
+import { bits, changed, isBusy, set, signature, state } from "./state.js";
+import { atPrompt, leadKey, messagesUnder, path, systemKey } from "./tree.js";
 
 // Write replies that go on from a spot. `start` is text to put first. Every reply becomes a message under the prompt.
 export function grow(spot, { start = "", replies = state.settings.replies } = {}) {
   const from = spot.reply ? state.readings.get(spot.reply).tokens.slice(0, spot.depth) : [];
   return work(async (running) => {
-    const rows = [];
+    const place = spot.depth ? spot : atPrompt(promptFor(spot.prompt));
+    const rows = new Map();
+    let seeds = [];
     let given = [];
-    for await (const event of ask(spot.prompt, { reply: from.map((token) => token.id), start, settings: { ...state.settings, replies } })) {
-      if (event.type === "prompt") given = keepReadings(event.tokens, spot.prompt);
-      else if (event.type === "writing") {
-        for (const seed of event.seeds) {
-          const reply = addMessage({ parent: spot.prompt, role: "assistant", content: given.map((token) => token.text).join(""), model: signature(), seed, given: given.length, settings: { ...state.settings } });
-          state.readings.set(reply.key, { measured: signature(), tokens: given.slice() });
-          rows.push(reply);
-          running.hasGrown = true;
-          running.keys.add(reply.key);
-        }
-        if (state.view === "tree") set({ spot: { prompt: spot.prompt, reply: given.length ? rows[0].key : null, depth: given.length } });
-        else goTo(rows[0].key);
-      } else if (event.type === "token") {
+    // A reply joins the tree with its first token, so that one which was never written does not count.
+    const replyOf = (row) => {
+      if (rows.has(row)) return rows.get(row);
+      const reply = addMessage({ parent: place.prompt, role: "assistant", content: given.map((token) => token.text).join(""), model: signature(), seed: seeds[row], given: given.length, settings: { ...state.settings } });
+      state.readings.set(reply.key, { measured: signature(), tokens: given.slice() });
+      if (!rows.size) set({ spot: { prompt: place.prompt, reply: given.length ? reply.key : null, depth: given.length } });
+      rows.set(row, reply);
+      running.keys.add(reply.key);
+      return reply;
+    };
+    for await (const event of ask(place.prompt, { reply: from.map((token) => token.id), start, settings: { ...state.settings, replies } })) {
+      if (event.type === "prompt") given = keepReadings(event.tokens, place.prompt);
+      else if (event.type === "writing") seeds = event.seeds;
+      else if (event.type === "token") {
         const { type, row, ...token } = event;
-        state.readings.get(rows[row].key).tokens.push(token);
-        if (!token.marker) rows[row].content += token.text;
+        const reply = replyOf(row);
+        state.readings.get(reply.key).tokens.push(token);
+        if (!token.marker) reply.content += token.text;
         changed();
       } else if (event.type === "end") {
-        const reply = rows[event.row];
+        const reply = replyOf(event.row);
+        await saveReading(reply.key);
         reply.reason = event.reason;
         running.keys.delete(reply.key);
-        await saveReading(reply.key);
         save();
-      } else if (event.type === "done") for (const reply of rows) reply.speed = event.speed;
+      }
     }
+    running.hasGrown = rows.size > 0;
   });
+}
+
+// The prompt that replies go under. In another format or with another system prompt it starts a tree of its own.
+function promptFor(key) {
+  const prompt = state.chat.messages[key];
+  if (prompt.parent || hasSameForm(state.chat, key)) return key;
+  const same = messagesUnder(state.chat, null, "user").find((other) => other.content === prompt.content && hasSameForm(state.chat, other.key));
+  return (same ?? addMessage({ parent: null, role: "user", content: prompt.content })).key;
 }
 
 // One tree from a prompt, with the replies started in several ways. An empty start leaves the model free.
 export async function growAll(prompt, starts) {
-  for (const start of starts) {
-    if (!(await grow({ prompt, reply: null, depth: 0 }, { start }))) return;
-  }
+  for (const start of starts) if (!(await grow(atPrompt(prompt), { start }))) return;
+  set({ spot: null });
 }
 
-// Take the numbers of a prompt, or of a reply that is already there, with the current model.
-export async function measure(key) {
-  const message = state.chat.messages[key];
-  const isReply = message.role === "assistant";
-  const tokens = isReply ? state.readings.get(key).tokens : [];
-  await work(async () => {
-    for await (const event of ask(isReply ? message.parent : key, { reply: tokens.map((token) => token.id), settings: { ...state.settings, max_tokens: 0, replies: 1 } })) {
-      if (event.type !== "prompt") continue;
-      const read = keepReadings(event.tokens, isReply ? message.parent : key);
-      if (!isReply) return;
-      const own = read.map((token, index) => ({ ...token, given: tokens[index].given, marker: tokens[index].marker }));
-      state.readings.set(key, { measured: signature(), tokens: own });
-      await saveReading(key);
-    }
-  });
-}
+// Take the numbers of a prompt with the current model.
+export const measure = (prompt) => work(async () => {
+  for await (const event of ask(prompt, { reply: [], settings: { ...state.settings, max_tokens: 0, replies: 1 } })) if (event.type === "prompt") keepReadings(event.tokens, prompt);
+});
 
 export const preload = () => work(async () => {
   for await (const _ of run({ model: state.model, bits: bits(), messages: [] }));
@@ -83,6 +83,9 @@ async function work(act, isLoadOnly = false) {
   } catch (error) {
     if (state.run === running) state.problem = error.message;
     running.isStopped = true;
+    // What was written before the connection broke is kept.
+    for (const key of running.keys) (state.chat.messages[key].reason = "stopped"), saveReading(key).catch(() => {});
+    if (running.keys.size) save();
   } finally {
     if (state.run === running) set({ run: null });
   }
@@ -94,17 +97,16 @@ async function work(act, isLoadOnly = false) {
 async function* ask(prompt, body) {
   const running = state.run;
   const messages = path(state.chat, prompt).map(({ role, content }) => ({ role, content }));
-  const system = state.plain ? null : (state.system ?? defaultSystem());
-  for await (const event of run({ model: state.model, bits: bits(), plain: state.plain, system, messages, ...body })) {
-    if (event.type === "loading") running.phase = "Loading the model";
+  const { plain, system } = formOf(state.chat, prompt);
+  for await (const event of run({ model: state.model, bits: bits(), plain, system: plain ? null : system, messages, ...body })) {
+    if (event.type === "loading") running.phase = "Loading";
     else if (event.type === "reading") running.phase = event.total > 512 ? `Reading ${Math.round((100 * event.done) / event.total)}%` : "Reading";
-    else if (event.type === "writing") running.phase = "Writing";
     else {
+      if (event.type === "writing") running.phase = "";
       yield event;
       continue;
     }
     changed();
-    if (event.type === "writing") yield event;
   }
 }
 
@@ -114,16 +116,16 @@ function keepReadings(tokens, prompt) {
   const messages = path(state.chat, prompt);
   const parts = new Map();
   for (const { message, ...token } of tokens) parts.set(message, [...(parts.get(message) ?? []), token]);
-  const readings = [["system", parts.get(-1)], ...messages.map((message, index) => [message.key, parts.get(index)])];
-  for (const [key, read] of readings) {
-    if (!read || (key !== "system" && key !== prompt && state.readings.has(key))) continue;
+  const readings = [[systemKey(messages[0].key), parts.get(-1)], ...messages.map((message, index) => [message.key, parts.get(index)])];
+  for (const [index, [key, read]] of readings.entries()) {
+    if (!read || (index && key !== prompt && state.readings.has(key))) continue;
     state.readings.set(key, { measured: signature(), tokens: read });
     saveReading(key);
   }
   const reply = parts.get(messages.length) ?? [];
   // What the template writes between a prompt and any reply to it.
-  state.readings.set("lead", { measured: signature(), tokens: reply.filter((token) => token.marker) });
-  saveReading("lead");
+  state.readings.set(leadKey(prompt), { measured: signature(), tokens: reply.filter((token) => token.marker) });
+  saveReading(leadKey(prompt));
   changed();
   return reply.filter((token) => !token.marker).map((token) => ({ ...token, given: true }));
 }

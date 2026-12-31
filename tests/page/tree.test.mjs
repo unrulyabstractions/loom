@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { atPrompt, look, path, pointOf, points, samplesAt, textOf, tip } from "../../trees/page/tree.js";
+import { atPrompt, look, path, pointOf, points, samplesAt, textOf } from "../../trees/page/tree.js";
 
 // Replies are written as words. A word before "|" was given. "." is the end token.
 function chatOf(lines, model = "m") {
@@ -58,11 +58,21 @@ test("a spot inside a stretch knows its replies and what comes next", () => {
   assert.equal(pointOf(all, { prompt: "p", reply: "r1", depth: 1 }), pointOf(all, { prompt: "p", reply: "r0", depth: 2 }));
 });
 
+test("the chosen place parts a stretch, and every point keeps its name", () => {
+  const [chat, readings] = chatOf(["a b c d", "a b c e"]);
+  const whole = points(chat, readings, alphabet);
+  const cut = points(chat, readings, alphabet, undefined, { prompt: "p", reply: "r1", depth: 2 });
+  assert.deepEqual(names(whole), ["a b c", "d", "e"]);
+  assert.deepEqual(names(cut), ["a b", "c", "d", "e"]);
+  const kept = (all) => all.filter((point) => ["d", "e"].includes(point.tokens[0]?.text)).map((point) => point.id);
+  assert.deepEqual(kept(whole), kept(cut));
+  assert.equal(new Set(cut.map((point) => point.id)).size, cut.length);
+});
+
 test("a chat goes on below a reply", () => {
   const [chat, readings] = chatOf(["a ."]);
   chat.messages.q = { key: "q", parent: "r0", role: "user", made: 9, content: "More" };
   assert.deepEqual(path(chat, "q").map((message) => message.key), ["p", "r0", "q"]);
-  assert.equal(tip(chat, "p"), "q");
   const all = points(chat, readings, alphabet);
   assert.equal(all.at(-1).above.kind, "text");
 });

@@ -13,15 +13,13 @@ export function path(chat, key) {
   return found;
 }
 
-// The last message below one, always following the first child.
-export function tip(chat, key) {
-  const [next] = messagesUnder(chat, key);
-  return next ? tip(chat, next.key) : key;
-}
-
 export function withAllBelow(chat, key) {
   return [key, ...messagesUnder(chat, key).flatMap((message) => withAllBelow(chat, message.key))];
 }
+
+// What the template writes has readings too: the system prompt before a first prompt, and the lead before a reply.
+export const systemKey = (root) => `${root}-system`;
+export const leadKey = (prompt) => `${prompt}-lead`;
 
 // A spot is a place in the tree: after `depth` tokens of a reply, or right after a prompt when `reply` is null.
 export const atPrompt = (prompt) => ({ prompt, reply: null, depth: 0 });
@@ -65,8 +63,9 @@ const byProbability = (readings, depth) => (a, b) =>
   (chance(b.replies, readings, depth) ?? 0) - (chance(a.replies, readings, depth) ?? 0) || byAge(a.replies[0], b.replies[0]);
 
 // The whole chat as points to draw. A point is a prompt, or a stretch of tokens up to the next place where replies
-// part, where one of them was started by hand, or where one ends.
-export function points(chat, readings, alphabetOf, keep = () => true) {
+// part, where one of them was started by hand, where one ends, or at `cut`, the place that is chosen. The name of a
+// point holds while the tree grows around it.
+export function points(chat, readings, alphabetOf, keep = () => true, cut = null) {
   const all = [];
 
   function prompts(parent, above) {
@@ -93,13 +92,15 @@ export function points(chat, readings, alphabetOf, keep = () => true) {
       groups.set(key, [...(groups.get(key) ?? []), reply]);
     }
     const parts = [...groups].map(([key, replies]) => ({ key, replies })).sort(byProbability(readings, depth));
-    return parts.map(({ key, replies }) => stretch(point, `${point.id}.${key}`, replies));
+    return parts.map(({ replies }) => stretch(point, replies));
   }
 
-  function stretch(above, id, through) {
+  function stretch(above, through) {
     const start = above.spot.depth;
+    const id = `${above.spot.prompt}:${start}:${through[0].key}`;
     const texts = through.map((reply) => readings.get(reply.key).tokens);
     const starts = new Set(through.map((reply) => reply.given));
+    if (cut && through.some((reply) => reply.key === cut.reply)) starts.add(cut.depth);
     let depth = start + 1;
     while (!starts.has(depth) && texts.every((tokens) => tokens.length > depth && tokens[depth].id === texts[0][depth].id)) depth += 1;
     const point = {
@@ -114,6 +115,13 @@ export function points(chat, readings, alphabetOf, keep = () => true) {
 
   prompts(null, null);
   return all;
+}
+
+// The place that is chosen, or the first prompt while none is.
+export function placeIn(chat, spot) {
+  if (spot && chat.messages[spot.prompt]) return spot;
+  const [first] = messagesUnder(chat, null, "user");
+  return first ? atPrompt(first.key) : null;
 }
 
 export const samplesAt = (point) => point.through.filter((reply) => reply.given <= point.spot.depth);
