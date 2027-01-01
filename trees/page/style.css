@@ -160,12 +160,15 @@ body:not(.empty) .blank .typing.long { font-size: 19px; }
 .long:not(.chosen, .writing) .words { mask-image: linear-gradient(#000 58%, transparent); }
 .many .long:not(.chosen) .words { max-height: 3.1em; }
 .many .long:not(.chosen, .writing) .words { mask-image: linear-gradient(90deg, #000 60%, #0009) }
-.long.writing:not(.chosen) .words { display: flex; flex-direction: column-reverse; mask-image: linear-gradient(transparent, #000 42%); }
+.long.writing:not(.chosen) .words { display: flex; flex-direction: column; justify-content: flex-end; mask-image: linear-gradient(transparent, #000 42%); }
+.tail::after { content: ""; display: inline-block; width: 8px; height: 1em; margin-left: 2px; border-radius: 2px; vertical-align: -.15em; background: linear-gradient(#f0558f, #a862d6); animation: beat 1s infinite; }
 .long.chosen .face { width: 440px; }
 .long.chosen .words { max-height: 460px; overflow-y: auto; font-size: 15px; line-height: 1.62; color: var(--strong); }
 .long .bars, .long .dots { margin-top: 11px; }
 .before { color: var(--faint); }
-.cut { color: var(--faint); }
+.cut { margin-left: 5px; padding: 0 7px; border-radius: 8px; background: color-mix(in srgb, var(--violet) 12%, transparent); color: var(--violet); font: inherit; line-height: 1.2; cursor: pointer; transition: background .2s; }
+.cut:hover:not(:disabled) { background: color-mix(in srgb, var(--violet) 24%, transparent); }
+.cut:disabled { cursor: default; opacity: .5; }
 
 .node:hover .face { transform: translateY(-1px); }
 .long:hover .face, .prompt:hover .face { box-shadow: var(--lift); }
@@ -261,6 +264,9 @@ body:not(.empty) .blank .typing.long { font-size: 19px; }
 .stepper button { display: grid; place-items: center; width: 28px; height: 36px; border-radius: 12px; color: var(--soft); }
 .stepper button:hover { background: rgb(255 255 255 / .8); color: var(--violet); }
 .stepper svg { width: 14px; height: 14px; }
+.stepper.length { padding: 0 12px 0 6px; gap: 2px; cursor: text; }
+.stepper.length input { width: 44px; }
+.stepper.length small { font-size: 12px; color: var(--soft); }
 .stepper input { width: 30px; border: 0; background: none; text-align: center; font: 700 15px/1 var(--mono); color: var(--violet); }
 
 #notice, #toast { display: flex; align-items: center; gap: 12px; padding: 9px 18px; border-radius: 30px; background: rgb(255 255 255 / .9); border: 1px solid #fff; box-shadow: var(--rise); font-size: 13.5px; animation: rise .35s var(--ease); }

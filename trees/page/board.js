@@ -2,7 +2,7 @@
 
 import { axisColour, axisInk, coreOf, questionsOf, scoresOf } from "./axes.js";
 import { dominant, forking, orientation } from "./behavior.js";
-import { formOf, removeMessage, save, staysIn } from "./chat.js";
+import { formOf, removeMessage, save, spotOf, staysIn } from "./chat.js";
 import { $, el, icon, PRIVATE, shape } from "./dom.js";
 import { savePrompt } from "./library.js";
 import { likenessOf } from "./likeness.js";
@@ -200,7 +200,9 @@ function lookOf(point) {
   const core = coreOf(samples);
   const axis = core ? dominant(core) : -1;
   const isLong = !isPrompt && point.tokens.length > (point.below.length ? SHORT : SHORT_END);
-  const words = el("div", { class: `words ${state.colour}`, style: axis >= 0 && !isPrompt ? `--ink-here:${axisInk(axis)}` : null }, wordsOf(point, isChosen, isPrompt));
+  const text = wordsOf(point, isChosen, isPrompt);
+  // A long reply shows its newest lines while it is written. They stay in one box, so that the order of the words holds.
+  const words = el("div", { class: `words ${state.colour}`, style: axis >= 0 && !isPrompt ? `--ink-here:${axisInk(axis)}` : null }, isWriting && isLong && !isChosen ? el("div", { class: "tail" }, text) : text);
   const outside = [
     point.above && point.chance !== null ? el("span", { class: "chance", "data-tip": `Probability of the first token. ${point.through.length} of ${point.above.through.length} replies go here` }, percent(point.chance), point.through.length > 1 ? el("b", {}, ` ×${point.through.length}`) : null) : null,
     isChosen && !isBusy() ? toolsOf(point) : null,
@@ -230,7 +232,16 @@ function wordsOf(point, isChosen, isPrompt) {
     if (!isChosen) for (const node of own) node.textContent = node.textContent.replace(/\s*\n\s*/g, " ");
   }
   const isCut = !point.below.length && point.ends.some((reply) => reply.reason === "length");
-  return [before, ...own, isCut ? el("i", { class: "cut" }, "…") : null].filter(Boolean);
+  return [before, ...own, isCut ? cutOf(point.ends.find((reply) => reply.reason === "length")) : null].filter(Boolean);
+}
+
+// A reply that stopped at the length limit says so, and a click lets the model go on with it.
+function cutOf(reply) {
+  const most = reply.settings?.max_tokens;
+  return el("button", { class: "cut", disabled: isBusy(), "aria-label": "Go on", "data-tip": `Stopped at the limit${most ? ` of ${most} tokens` : ""}. Click to go on`, onclick: (event) => {
+    event.stopPropagation();
+    grow(spotOf(state.chat, reply.key), { replies: 1 });
+  } }, "…");
 }
 
 // The default behavior, one bar per question, or its orientation: how far it lies from the reference, to either side.

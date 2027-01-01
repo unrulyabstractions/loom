@@ -12,6 +12,7 @@ import { send, typing } from "./typing.js";
 import { stop } from "./write.js";
 
 const MOST_REPLIES = 50;
+const MOST_TOKENS = 65536;
 const PANELS = { read: "Read", questions: "Behavior", measures: "Measures", map: "Map" };
 
 const opener = (name, label, more = "") => el("button", { class: `icon ${more}`, "data-panel": name, "aria-pressed": isOpen(name), "aria-label": label, "data-tip": label, onclick: () => togglePanel(name) }, icon(name));
@@ -28,6 +29,9 @@ export function drawDock() {
     el("div", { class: "stepper", "data-tip": "Replies at a time" }, el("button", { "aria-label": "Fewer", onclick: () => count(-1) }, icon("minus")),
       el("input", { value: String(state.settings.replies), inputmode: "numeric", "aria-label": "Replies at a time", onchange: (event) => { const replies = Math.round(Number(event.target.value)); if (replies >= 1) set({ settings: { ...state.settings, replies: Math.min(MOST_REPLIES, replies) } }); else event.target.value = state.settings.replies; } }),
       el("button", { "aria-label": "More", onclick: () => count(1) }, icon("plus"))),
+    el("label", { class: "stepper length", "data-tip": "The most tokens in a reply" },
+      el("input", { value: String(state.settings.max_tokens), inputmode: "numeric", "aria-label": "Most tokens in a reply", onchange: (event) => { const most = Math.round(Number(event.target.value)); if (most >= 1 && most <= MOST_TOKENS) set({ settings: { ...state.settings, max_tokens: most } }); else event.target.value = state.settings.max_tokens; } }),
+      el("small", {}, "tokens")),
     isBusy() ? el("button", { class: "main grow", "data-id": "stop", onclick: stop }, icon("stop"), "Stop")
       : el("button", { class: "main grow", "data-id": "grow", disabled: isIdle, "data-tip": isOther ? `Enter. ${modelName(signature())} gets a tree of its own` : "Enter", onclick: () => (hasText ? send() : growHere()) }, icon("grow"), "Grow"),
     el("span", { class: "gap" }),
